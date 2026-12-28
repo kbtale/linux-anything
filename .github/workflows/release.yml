@@ -106,12 +106,12 @@ jobs:
           node npm/stage.mjs --target x86_64-unknown-linux-gnu --binary artifacts/release-x86_64-unknown-linux-gnu/target/x86_64-unknown-linux-gnu/release/linux-anything
           node npm/stage.mjs --target aarch64-unknown-linux-gnu --binary artifacts/release-aarch64-unknown-linux-gnu/target/aarch64-unknown-linux-gnu/release/linux-anything
           node npm/stage.mjs --target x86_64-pc-windows-msvc --binary artifacts/release-x86_64-pc-windows-msvc/target/x86_64-pc-windows-msvc/release/linux-anything.exe
-      - name: Publish platform packages and root launcher
+      - name: Stage publish platform packages and root launcher
         run: |
-          npm publish ./npm/linux-x64-gnu --provenance --access public
-          npm publish ./npm/linux-arm64-gnu --provenance --access public
-          npm publish ./npm/win32-x64-msvc --provenance --access public
-          npm publish ./npm/linux-anything --provenance --access public
+          npm stage publish ./npm/linux-x64-gnu --provenance --access public
+          npm stage publish ./npm/linux-arm64-gnu --provenance --access public
+          npm stage publish ./npm/win32-x64-msvc --provenance --access public
+          npm stage publish ./npm/linux-anything --provenance --access public
 
   publish-crates:
     needs: build
