@@ -1,0 +1,9 @@
+[profiles.original]
+tool = "workstation"
+program = "dist/workstation-win.exe"
+preference = "native"
+
+[profiles.linux]
+tool = "workstation"
+program = "dist/workstation"
+preference = "text"

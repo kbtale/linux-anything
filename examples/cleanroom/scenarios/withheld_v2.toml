@@ -1,0 +1,36 @@
+id = "ledger.withheld_v2"
+capability = "withheld"
+fixture = "fresh-profile"
+required = true
+observers = ["process", "filesystem"]
+
+[files]
+"legacy.tsv" = "LEDGER-V1\nzeta\t900\told\nalpha\t900\ttie\n"
+
+[[steps]]
+run = ["ledgerbook", "top", "legacy.tsv"]
+expect_exit = 0
+expect_stdout = "alpha=900\n"
+
+[[steps]]
+run = ["ledgerbook", "init", "empty.tsv"]
+expect_exit = 0
+
+[[steps]]
+run = ["ledgerbook", "top", "empty.tsv"]
+expect_exit = 0
+expect_stdout = "none=0\n"
+
+[[steps]]
+run = ["ledgerbook", "add", "legacy.tsv", "zeta", "100", "bump"]
+expect_exit = 0
+
+[[steps]]
+run = ["ledgerbook", "top", "legacy.tsv"]
+expect_exit = 0
+expect_stdout = "zeta=1000\n"
+
+[[steps]]
+run = ["ledgerbook", "export", "legacy.tsv"]
+expect_exit = 0
+expect_stdout = "LEDGER-V2\nzeta\t900\told\nalpha\t900\ttie\nzeta\t100\tbump\n"

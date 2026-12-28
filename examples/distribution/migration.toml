@@ -1,0 +1,5 @@
+[tasks.count]
+files = ["linecheck.c"]
+
+[tasks.version]
+files = ["linecheck.c"]

@@ -1,0 +1,89 @@
+[profiles.original]
+program = "./LocalNotes.exe"
+tool = "notes"
+
+[profiles.candidate]
+args = ["--stream"]
+program = "./LocalNotes.exe"
+tool = "notes"
+
+[profiles.truncated]
+program = "./LocalNotes.exe"
+tool = "notes"
+args = ["--truncate"]
+
+[profiles.unsaved]
+program = "./LocalNotes.exe"
+tool = "notes"
+args = ["--forget"]
+
+[profiles.mac]
+program = "./LocalNotes-mac"
+tool = "notes"
+
+[profiles.mac-stream]
+args = ["--stream"]
+program = "./LocalNotes-mac"
+tool = "notes"
+
+[profiles.mac-truncated]
+program = "./LocalNotes-mac"
+tool = "notes"
+args = ["--truncate"]
+
+[profiles.mac-unsaved]
+program = "./LocalNotes-mac"
+tool = "notes"
+args = ["--forget"]
+
+[profiles.linux]
+program = "/usr/bin/python3"
+script = "editor.py"
+tool = "notes"
+
+[profiles.linux-stream]
+program = "/usr/bin/python3"
+script = "editor.py"
+tool = "notes"
+args = ["--stream"]
+
+[profiles.linux-truncated]
+program = "/usr/bin/python3"
+script = "editor.py"
+tool = "notes"
+args = ["--truncate"]
+
+[profiles.linux-unsaved]
+program = "/usr/bin/python3"
+script = "editor.py"
+tool = "notes"
+args = ["--forget"]
+
+[profiles.linux-dialog]
+program = "/usr/bin/python3"
+script = "editor.py"
+tool = "notes"
+args = ["--dialog"]
+
+[profiles.linux-portal]
+program = "/usr/bin/python3"
+script = "editor.py"
+tool = "notes"
+args = ["--portal"]
+timeout_ms = 120000
+
+[profiles.linux-tint]
+program = "/usr/bin/python3"
+script = "editor.py"
+tool = "notes"
+args = ["--tint"]
+
+[profiles.tint]
+program = "./LocalNotes.exe"
+args = ["--tint"]
+tool = "notes"
+
+[profiles.mac-tint]
+program = "./LocalNotes-mac"
+args = ["--tint"]
+tool = "notes"

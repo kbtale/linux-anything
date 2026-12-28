@@ -1,0 +1,132 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bin: linux-anything
+            archive: tgz
+          - os: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+            bin: linux-anything
+            archive: tgz
+          - os: windows-2022
+            target: x86_64-pc-windows-msvc
+            bin: linux-anything.exe
+            archive: zip
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.99.1"
+          targets: ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Package release archive (Linux)
+        if: matrix.archive == 'tgz'
+        shell: bash
+        run: |
+          mkdir -p dist/pkg
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/pkg/${{ matrix.bin }}"
+          cp LICENSE LICENSE-OUTPUT README.md dist/pkg/
+          chmod 755 "dist/pkg/${{ matrix.bin }}"
+          tar -C dist/pkg -czf "dist/linux-anything-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" .
+      - name: Package release archive (Windows)
+        if: matrix.archive == 'zip'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist/pkg | Out-Null
+          Copy-Item "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/pkg/${{ matrix.bin }}"
+          Copy-Item LICENSE, LICENSE-OUTPUT, README.md dist/pkg/
+          Compress-Archive -Path dist/pkg/* -DestinationPath "dist/linux-anything-${{ github.ref_name }}-${{ matrix.target }}.zip"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.target }}
+          path: |
+            dist/linux-anything-*.tar.gz
+            dist/linux-anything-*.zip
+            target/${{ matrix.target }}/release/${{ matrix.bin }}
+
+  github-release:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+      - name: Collect archives and checksums
+        run: |
+          mkdir -p out
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} out/ \;
+          (cd out && sha256sum * > SHA256SUMS.txt)
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" out/* \
+            --repo "${{ github.repository }}" \
+            --title "${{ github.ref_name }}" \
+            --generate-notes
+
+  publish-npm:
+    needs: build
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Ensure npm supports OIDC Trusted Publishing
+        run: npm install -g npm@latest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+      - name: Stage npm packages
+        run: |
+          node npm/stage.mjs --target x86_64-unknown-linux-gnu --binary artifacts/release-x86_64-unknown-linux-gnu/target/x86_64-unknown-linux-gnu/release/linux-anything
+          node npm/stage.mjs --target aarch64-unknown-linux-gnu --binary artifacts/release-aarch64-unknown-linux-gnu/target/aarch64-unknown-linux-gnu/release/linux-anything
+          node npm/stage.mjs --target x86_64-pc-windows-msvc --binary artifacts/release-x86_64-pc-windows-msvc/target/x86_64-pc-windows-msvc/release/linux-anything.exe
+      - name: Publish platform packages and root launcher
+        run: |
+          npm publish ./npm/linux-x64-gnu --provenance --access public
+          npm publish ./npm/linux-arm64-gnu --provenance --access public
+          npm publish ./npm/win32-x64-msvc --provenance --access public
+          npm publish ./npm/linux-anything --provenance --access public
+
+  publish-crates:
+    needs: build
+    runs-on: ubuntu-22.04
+    env:
+      CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.99.1"
+      - name: Publish crate to crates.io
+        run: |
+          if [ -z "$CARGO_REGISTRY_TOKEN" ]; then
+            echo "Skipping crates.io publish: CARGO_REGISTRY_TOKEN secret is not set"
+            exit 0
+          fi
+          cargo publish --locked

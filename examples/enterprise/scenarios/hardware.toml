@@ -1,0 +1,20 @@
+id = "hardware.workflow"
+capability = "hardware"
+observers = ["process", "hardware"]
+
+[[steps]]
+run = ["hw-app", "device.bin"]
+expect_exit = 0
+
+[steps.hardware]
+output = "device.bin"
+print_output = "job.ps"
+scan_output = "scan.pgm"
+require_hid = true
+require_usb = true
+require_print = true
+require_scan = true
+require_disconnect_recovery = true
+require_denial_recovery = true
+max_reconnect_ms = 5000
+reason = "Verify HID, USB, print, scan, disconnect/reconnect and denial recovery within 5s"

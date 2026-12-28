@@ -1,0 +1,67 @@
+.guide-cover {
+  background: var(--ink) url("pages.svg") right 4% bottom -1.5vw / 43% auto no-repeat;
+  padding: clamp(48px, 5vw, 100px) var(--pad);
+  color: var(--paper);
+}
+.guide-cover h1 { font-size: min(7.3vw, 140px) }
+.guide-cover p {
+  margin-top: 24px;
+  max-width: min(37vw, 32em);
+  font-size: clamp(18px, 1.45vw, 27px);
+  letter-spacing: -.02em;
+  text-wrap: pretty;
+}
+.reader {
+  display: grid;
+  grid-template-columns: 24% 1fr;
+  align-items: start;
+  gap: 6%;
+  max-width: 1360px;
+  margin: auto;
+  padding: clamp(40px, 5vw, 74px) var(--pad);
+}
+.contents {
+  position: sticky;
+  top: calc(var(--bar) + 18px);
+  display: grid;
+  font-size: clamp(16px, 1.3vw, 20px);
+  letter-spacing: -.025em;
+}
+.contents a { display: flex; justify-content: space-between; align-items: center; gap: .4em; padding: .72em 0; border-bottom: 1px solid #0b25452b }
+.contents a:first-child { border-top: 1px solid #0b25452b }
+.contents a:hover { color: #20477a }
+.contents a[aria-current] { font-weight: 600 }
+.contents a[aria-current]::after { content: "→" }
+.reader article { min-width: 0; font-size: clamp(17px, 1.26vw, 20px); line-height: 1.6; letter-spacing: -.012em }
+.guide section { scroll-margin-top: 18px }
+.guide section + section { border-top: 1px solid #0b25452b; margin-top: 3em; padding-top: 3em }
+.guide h2 { font-size: clamp(40px, 4.2vw, 72px); margin-bottom: .48em }
+.guide h3 { font-size: 1.18em; letter-spacing: -.035em; margin: 1.5em 0 0 }
+.guide article p { margin: 1em 0; text-wrap: pretty }
+.guide h3 + p { margin-top: .35em }
+.guide article a { text-decoration: underline; text-underline-offset: .19em; text-decoration-thickness: 1px }
+.guide article a:hover { background: var(--lime) }
+.guide .reference { font-weight: 600; display: inline-block; padding-block: 5px }
+.guide pre { padding-block: 18px; margin: 1.15em 0; color: var(--paper); align-items: start }
+.guide code { font-size: clamp(14px, 1.1vw, 17px); letter-spacing: 0 }
+.guide pre button { margin-top: -9px; margin-bottom: -9px }
+.guide p code { background: #0b25450c; padding: .1em .3em; border-radius: 4px }
+.guide dl { display: grid; grid-template-columns: auto 1fr; gap: 1em; margin: 1.75em 0 }
+.guide dt { display: grid; place-items: center; height: 1.7em; width: 1.7em; border-radius: 50%; background: #f3f2e9; font-weight: 600 }
+.guide dt:first-child { background: var(--lime) }
+.guide dd { margin: 0 }
+@media (max-width: 820px), (max-height: 600px) {
+  .reader { display: block; padding: 28px var(--pad) 60px }
+  .contents { position: static; display: flex; flex-wrap: wrap; gap: 0 20px; margin-bottom: 36px }
+  .contents a, .contents a:first-child { border: 0; padding: 11px 0; text-decoration: underline; text-underline-offset: 4px }
+  .contents a[aria-current] { font-weight: 400 }
+  .contents a[aria-current]::after { display: none }
+}
+@media (max-width: 680px) {
+  .guide-cover { padding: 40px var(--pad) 36vw; background-position: center bottom -2vw; background-size: 70% auto; text-align: center }
+  .guide-cover h1 { font-size: 13vw }
+  .guide-cover p { font-size: 17px; margin: 18px auto 0; max-width: 28em; text-wrap: balance }
+  .contents { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 10px }
+  .guide pre { padding: 14px 3px 14px 14px }
+  .guide section + section { margin-top: 2.25em; padding-top: 2.25em }
+}

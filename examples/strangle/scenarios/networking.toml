@@ -1,0 +1,29 @@
+id = "net.http"
+capability = "networking"
+observers = ["process", "service", "http"]
+
+[[steps]]
+run = ["workstation", "serve"]
+expect_exit = 0
+
+[[steps.requests]]
+protocol = "http"
+method = "GET"
+path = "/health"
+expect_status = 200
+expect_body = "ok"
+
+[[steps.requests]]
+protocol = "http"
+method = "POST"
+path = "/echo"
+body = "hello-strangle"
+expect_status = 200
+expect_body = "echo:hello-strangle"
+
+[[steps.requests]]
+protocol = "http"
+method = "POST"
+path = "/stop"
+expect_status = 200
+expect_body = "bye"

@@ -1,0 +1,21 @@
+id = "check"
+capability = "count"
+observers = ["process"]
+
+[[steps]]
+run = ["linecheck", "check"]
+stdin = "hello"
+expect_exit = 0
+compare = "text-with-optional-final-newline"
+
+[[steps]]
+run = ["linecheck", "check"]
+stdin = "before ! after"
+expect_exit = 0
+compare = "text-with-optional-final-newline"
+
+[[steps]]
+run = ["linecheck", "check"]
+stdin = "done"
+expect_exit = 0
+compare = "text-with-optional-final-newline"

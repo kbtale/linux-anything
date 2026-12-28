@@ -1,0 +1,22 @@
+id = "bundle.prefs"
+capability = "preferences"
+fixture = "fresh-profile"
+required = true
+observers = ["process", "preferences"]
+
+[[steps]]
+run = ["bundle", "get"]
+expect_exit = 4
+expect_stderr = "unset"
+
+[[steps]]
+run = ["bundle", "set", "dark"]
+expect_exit = 0
+expect_preference = "dark"
+
+[[steps]]
+run = ["bundle", "get"]
+expect_exit = 0
+expect_stdout = "theme=:dark"
+expect_preference = "dark"
+compare = "text-with-optional-final-newline"

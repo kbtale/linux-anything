@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="soft" data-buttons="pill">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Porting guide · linux-anything docs</title>
+  <meta name="description" content="Install linux-anything, configure an agent and verify a Linux port against a recorded Windows run.">
+  <meta property="og:title" content="linux-anything docs">
+  <meta property="og:description" content="Port Windows apps to Linux and check their behavior against the original.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://linux-anything.carlosblog.com/docs.html">
+  <meta property="og:image" content="https://linux-anything.carlosblog.com/banner.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="440">
+  <meta property="og:image:alt" content="linux-anything - Windows apps, native on Linux">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="linux-anything docs">
+  <meta name="twitter:description" content="Port Windows apps to Linux and check their behavior against the original.">
+  <meta name="twitter:image" content="https://linux-anything.carlosblog.com/banner.png">
+  <meta name="theme-color" content="#fdfdf9">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+  <link rel="stylesheet" href="docs.css">
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v18m-8-8 8 8 8-8"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m3 12 6 6L21 6"/></symbol>
+  </svg>
+  <a class="skip" href="#guide">Skip to content</a>
+  <header>
+    <a class="brand" href="index.html#overview"><img src="mark.svg" width="36" height="36" alt="">linux-anything</a>
+    <button id="menu" aria-expanded="false" aria-controls="navigation" aria-label="Menu"><svg aria-hidden="true"><path d="M2 8h20M2 16h20"/></svg></button>
+    <nav id="navigation" aria-label="Main">
+      <a href="index.html#workflow">How it works</a>
+      <a href="index.html#coverage">Coverage</a>
+      <a href="index.html#setup">Setup</a>
+      <a href="docs.html" aria-current="page">Docs</a>
+    </nav>
+    <a class="github pill" href="https://github.com/kbtale/linux-anything">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 .6A11.7 11.7 0 0 0 8.3 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.7.4-1.2.8-1.5-2.7-.3-5.5-1.3-5.5-5.8 0-1.3.5-2.4 1.3-3.2-.2-.3-.6-1.5.1-3.2 0 0 1-.3 3.2 1.2a11 11 0 0 1 6 0c2.2-1.5 3.2-1.2 3.2-1.2.7 1.7.3 2.9.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.5-2.8 5.5-5.5 5.8.5.4.8 1.1.8 2.2v3.1c0 .3.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></svg>
+      GitHub<svg class="icon" aria-hidden="true"><use href="#external"/></svg>
+    </a>
+  </header>
+  <main id="guide" class="guide" tabindex="-1">
+    <div class="poster guide-cover">
+      <h1>Porting <em>guide</em></h1>
+      <p>Record a Windows workflow, port the app and check the same behavior on Linux.</p>
+    </div>
+    <div class="reader">
+      <aside class="contents" aria-label="On this page">
+        <a href="#start">Quick start</a>
+        <a href="#agents">Coding agents</a>
+        <a href="#scenarios">Scenarios</a>
+        <a href="#record">Record on Windows</a>
+        <a href="#replay">Replay on Linux</a>
+        <a href="#gate">Read the verdict</a>
+        <a href="#languages">Language support</a>
+        <a href="#frameworks">Frameworks and runtimes</a>
+      </aside>
+      <article>
+        <section id="start">
+          <h2>Quick <em>start</em></h2>
+          <p>Open a terminal in the project you want to port. You can scan the source before the application builds.</p>
+          <pre><code>npm install -g linux-anything
+linux-anything doctor
+linux-anything assess .</code></pre>
+          <p>The npm package needs Node.js 18 or later. Prebuilt binaries target Windows x64 and GNU/Linux x64 and ARM64. For a local source build, run <code>cargo install --locked --path .</code> from the linux-anything checkout. Other platforms depend on native build and observer support.</p>
+          <p>Look for the first dependency that affects a user. In the <a href="https://github.com/kbtale/linux-anything/tree/main/examples/behavior">settings example</a>, <code>assess</code> finds a Windows Registry call in <code>settings.py</code>. The test is whether a saved theme survives a restart.</p>
+        </section>
+        <section id="agents">
+          <h2>Coding <em>agents</em></h2>
+          <p>Agent setup is optional. Preview the changes, then register the workflow skill and a local MCP server for your detected clients.</p>
+          <pre><code>linux-anything setup --dry-run
+linux-anything setup</code></pre>
+          <p>Automatic setup supports Antigravity, Claude Code, T3 Code, Cursor, VS Code / Copilot, Zed, Windsurf, Codex, Cline, Roo Code, Kiro, Gemini CLI and OpenCode, plus the shared <code>.agents/skills/</code> path. Use the <a href="index.html#setup">setup configurator</a> to choose one client or restrict setup to a project.</p>
+          <p>For another stdio MCP client, set the command to <code>linux-anything</code>, pass <code>mcp</code> as the first argument and use your project as the working directory. Agents with shell access can run <code>linux-anything assess . --json</code> directly.</p>
+          <p>The MCP server starts read-only. In a trusted project, <code>linux-anything setup --project --allow-execution</code> enables writes and execution through MCP. To inspect registrations, run <code>linux-anything setup --status</code>.</p>
+          <a class="reference" href="https://github.com/kbtale/linux-anything/blob/main/docs/cli-and-mcp.md">CLI and MCP reference ↗</a>
+        </section>
+        <section id="scenarios">
+          <h2>Define a <em>scenario</em></h2>
+          <p>A profile tells the runner which executable to start. A scenario tells it what to do and what to measure. Try the following files with the <a href="https://github.com/kbtale/linux-anything/blob/main/examples/behavior/settings.py">Python settings app</a>. Save <code>settings.py</code> in a fresh directory on each host with Python 3 available as <code>python</code>.</p>
+          <h3>linux-anything.toml</h3>
+          <pre><code>[profiles.original]
+tool = "settings"
+program = "python"
+script = "settings.py"
+preference = "native"
+
+[profiles.linux]
+tool = "settings"
+program = "python"
+script = "settings.py"
+preference = "text"</code></pre>
+          <h3>scenarios/dark.toml</h3>
+          <p>The first launch saves a theme. A second process reads it back. The preferences observer also checks the underlying store.</p>
+          <pre><code>id = "settings.dark"
+capability = "settings"
+fixture = "fresh-profile"
+required = true
+observers = ["process", "preferences", "filesystem"]
+
+[[steps]]
+run = ["settings", "set", "dark"]
+expect_exit = 0
+expect_preference = "dark"
+
+[[steps]]
+run = ["settings", "get"]
+expect_exit = 0
+expect_stdout = "dark"
+expect_preference = "dark"
+compare = "text-with-optional-final-newline"</code></pre>
+          <p>Keep both files identical on the two hosts. For your own project, change the programs and define a workflow that exposes a Windows dependency.</p>
+          <a class="reference" href="https://github.com/kbtale/linux-anything/blob/main/docs/scenarios.md#observers">All 11 observers ↗</a>
+        </section>
+        <section id="record">
+          <h2>Record on <em>Windows</em></h2>
+          <p>From the directory containing the profiles, validate the scenario. Recording runs the original program, so use a trusted build and disposable inputs.</p>
+          <pre><code>linux-anything scenario check
+linux-anything record --profile original --id windows
+linux-anything export windows</code></pre>
+          <p>The final command previews the export. Bundles can contain input data, output and screenshots. Review the contents before saving and transferring them.</p>
+          <pre><code>linux-anything export windows --out windows.labundle</code></pre>
+          <p>Copy <code>windows.labundle</code> to the Linux project directory. Transfer your application and scenario files separately.</p>
+        </section>
+        <section id="replay">
+          <h2>Replay on <em>Linux</em></h2>
+          <p>Install the same CLI version on Linux and import the recording once.</p>
+          <pre><code>linux-anything import windows.labundle</code></pre>
+          <p>For a larger port, use <code>linux-anything plan</code> and <code>linux-anything next</code> to choose a task. Adapt the Windows calls and build the program with your usual tools. The example already includes a file-backed implementation for Linux.</p>
+          <pre><code>linux-anything replay --baseline windows --build linux --id candidate
+linux-anything diff --run candidate
+linux-anything gate --run candidate</code></pre>
+          <p>If replay reports a difference, inspect the first failing step with <code>diff</code>. Fix the cause, rebuild and use a fresh run ID in all three commands. Keep the reference recording unchanged.</p>
+        </section>
+        <section id="gate">
+          <h2>Read the <em>verdict</em></h2>
+          <p><code>diff</code> compares saved results. The gate also checks that the candidate, scenarios and required evidence are current. A pass covers only the behavior you tested, within the comparison rules you chose.</p>
+          <dl>
+            <dt>0</dt><dd><strong>Match.</strong> The tested scope passed.</dd>
+            <dt>1</dt><dd><strong>Mismatch.</strong> Inspect the reported differences and fix the port.</dd>
+            <dt>2</dt><dd><strong>Error.</strong> Check the configuration, paths and runtime.</dd>
+            <dt>3</dt><dd><strong>Incomplete evidence.</strong> Check what changed. A new build needs another replay. Changed scenarios may require a fresh recording.</dd>
+          </dl>
+          <p>In Yori HexDump, a one-byte offset error changed the text column from <code>34567</code> to <code>45678</code>. Both commands exited successfully. The gate caught the difference in their output.</p>
+          <a class="reference" href="https://github.com/kbtale/linux-anything/tree/main/examples/yori">Explore the real port example ↗</a>
+        </section>
+        <section id="languages">
+          <h2>Language <em>support</em></h2>
+          <p>The scanner recognizes 32 languages at three levels. You can also record and replay runnable applications written in other languages.</p>
+          <h3>Syntax analysis</h3>
+          <p>C, C++, C#, Objective-C, Objective-C++, Swift, Rust, Go, Python, JavaScript and TypeScript.</p>
+          <h3>Binding scans</h3>
+          <p>Java, Kotlin, Scala, F#, VB.NET, Ruby, PHP, Dart, PowerShell, Lua and Zig.</p>
+          <h3>Project inventory</h3>
+          <p>Delphi, Free Pascal, Visual Basic 6, Batch, Bash, Perl, Tcl, D, Nim and Julia. Inventory identifies project structure and build hints. Review platform dependencies manually.</p>
+          <a class="reference" href="https://github.com/kbtale/linux-anything/blob/main/docs/language-results.md">Language test results ↗</a>
+        </section>
+        <section id="frameworks">
+          <h2>Frameworks and <em>runtimes</em></h2>
+          <p>Run <code>assess</code> on the project to find build targets and Windows dependencies. If you have a shipped application, use <code>ingest</code> to inspect it without launching it. A framework name tells you where to investigate. You still need to port the code and verify the behavior.</p>
+          <h3>.NET and Windows desktop</h3>
+          <p>The scanner reads C#, F# and VB.NET project files, target frameworks and MSBuild references. It detects WPF and Windows Forms flags and looks for WinUI references in C#. C# has syntax analysis, while F# and VB.NET have targeted binding scans.</p>
+          <p>Compiled assemblies can reveal P/Invoke calls, Registry access and selected XAML or BAML event handlers. The inspector also recognizes WinRT metadata. Use those findings to choose which interactions to test when rebuilding the UI.</p>
+          <h3>Node.js, Electron and NW.js</h3>
+          <p>Check npm dependencies, node-gyp targets and Node-API registrations. A JavaScript or TypeScript call can lead to a native <code>.node</code> add-on that needs a Linux build. Bundle inspection covers Electron ASAR, NW.js archives and bundled executables, and Node single-executable applications (SEA).</p>
+          <h3>Python</h3>
+          <p>Check packaging files, PyInstaller specs, Windows imports such as <code>winreg</code> and native calls through <code>ctypes</code>. The inspector recognizes PyInstaller bundles and Python zipapps (<code>.pyz</code>).</p>
+          <h3>Java, Kotlin and Scala</h3>
+          <p>For JVM projects, the scanner reads Maven artifact IDs and literal Gradle dependencies. It uses sbt manifests to group sources. Inspect JARs for JNI or JNA references and bundled native libraries.</p>
+          <h3>Qt and Flutter</h3>
+          <p>Qt detection uses qmake modules and CMake links such as <code>Qt6::Widgets</code>. The scanner recognizes Flutter declarations in <code>pubspec.yaml</code> and checks Dart imports for Win32 bindings and native library loads. Test the resulting desktop interface separately.</p>
+          <h3>Native apps, Rust and Go</h3>
+          <p>Build analysis covers CMake, Make, Meson, Visual C++ projects, compilation databases, Cargo and Go modules. Check Rust Win32 imports and Go Registry or DLL bindings. Use <code>abi</code> to compare supported C/C++ struct layouts with Python, Rust or C# callers.</p>
+          <h3>Apple platforms</h3>
+          <p>Look for Xcode and SwiftPM targets, AppKit, Cocoa and SwiftUI references, and linked frameworks in Mach-O files and macOS app bundles. Native macOS recording is experimental.</p>
+          <h3>Other runtimes and packages</h3>
+          <p>Targeted checks cover Ruby Registry and Fiddle calls, PHP services and FFI, Lua FFI, PowerShell Registry and DLL access, and Zig Windows bindings. The file inspector accepts PE executables and DLLs, MSI packages, ZIP archives and scripts in PowerShell, Batch, VBScript, shell, Python and JavaScript. Use <code>deps</code> for Linux ELF dependencies.</p>
+          <p>Bundler, Composer, LuaRocks, Zig, Delphi, Lazarus, VB6, DUB, Nimble, Julia, Perl and Tcl project files help group sources. Some provide only inventory and build hints. Computed dependencies can require manual review.</p>
+          <h3>Check a mixed project</h3>
+          <p>From a linux-anything checkout, inspect the bundled example.</p>
+          <pre><code>linux-anything assess examples/mixed --json</code></pre>
+          <p>Look under <code>targets</code> for the <code>frameworks</code> list on each target. You should see .NET, Electron and a native add-on. In your own project, follow the findings to the source locations and review any warnings about unresolved dependencies.</p>
+          <p>For platform-specific checks, run <code>linux-anything rules --json</code>. The rules cover desktop and settings APIs, graphics and compute, audio and MIDI, video, system services, credentials and devices.</p>
+          <a class="reference" href="https://github.com/kbtale/linux-anything/blob/main/docs/cli-and-mcp.md#platform-api-groups">Platform API groups and inspection limits ↗</a>
+        </section>
+      </article>
+    </div>
+  </main>
+  <footer>
+    <a class="brand" href="index.html#overview"><img src="mark.svg" alt="" width="36" height="36">linux-anything</a>
+    <div>
+      <a href="docs.html#agents">CLI and MCP</a>
+      <a href="docs.html#scenarios">Scenarios</a>
+      <a href="llms.txt">llms.txt</a>
+    </div>
+    <small>GPL-3.0-only · Generated code is 0BSD</small>
+  </footer>
+  <div role="status" id="notice"></div>
+</body>
+</html>

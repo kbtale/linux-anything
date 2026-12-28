@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="en" data-type="software" data-radius="soft" data-buttons="pill">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>linux-anything - Port Windows apps to Linux</title>
+  <meta name="description" content="Help your coding agent find Windows dependencies and check a native Linux port against recorded Windows runs.">
+  <meta property="og:title" content="linux-anything">
+  <meta property="og:description" content="Port Windows apps to Linux and check their behavior against the original.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://linux-anything.carlosblog.com/">
+  <meta property="og:image" content="https://linux-anything.carlosblog.com/banner.png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="440">
+  <meta property="og:image:alt" content="linux-anything - Windows apps, native on Linux">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="linux-anything">
+  <meta name="twitter:description" content="Port Windows apps to Linux and check their behavior against the original.">
+  <meta name="twitter:image" content="https://linux-anything.carlosblog.com/banner.png">
+  <meta name="theme-color" content="#fdfdf9">
+  <meta name="page-type" content="software">
+  <meta name="site-kind" content="software">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="app.js"></script>
+  <script defer src="prints.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v18m-8-8 8 8 8-8"/></symbol>
+    <symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5a2 2 0 0 0-2-2H6a3 3 0 0 0-3 3v7a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m3 12 6 6L21 6"/></symbol>
+  </svg>
+  <a class="skip" href="#overview">Skip to content</a>
+  <header>
+    <a class="brand" href="#overview"><img src="mark.svg" width="36" height="36" alt="">linux-anything</a>
+    <button id="menu" aria-expanded="false" aria-controls="navigation" aria-label="Menu"><svg aria-hidden="true"><path d="M2 8h20M2 16h20"/></svg></button>
+    <nav id="navigation" aria-label="Main">
+      <a href="#workflow">How it works</a>
+      <a href="#coverage">Coverage</a>
+      <a href="#setup">Setup</a>
+      <a href="docs.html">Docs</a>
+    </nav>
+    <a class="github pill" href="https://github.com/kbtale/linux-anything">
+      <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M12 .6A11.7 11.7 0 0 0 8.3 23.4c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1 1.8 2.7 1.3 3.4 1 .1-.7.4-1.2.8-1.5-2.7-.3-5.5-1.3-5.5-5.8 0-1.3.5-2.4 1.3-3.2-.2-.3-.6-1.5.1-3.2 0 0 1-.3 3.2 1.2a11 11 0 0 1 6 0c2.2-1.5 3.2-1.2 3.2-1.2.7 1.7.3 2.9.1 3.2.8.8 1.3 1.9 1.3 3.2 0 4.5-2.8 5.5-5.5 5.8.5.4.8 1.1.8 2.2v3.1c0 .3.2.7.8.6A11.7 11.7 0 0 0 12 .6Z"/></svg>
+      GitHub<svg class="icon" aria-hidden="true"><use href="#external"/></svg>
+    </a>
+  </header>
+  <main>
+    <section id="overview" tabindex="-1" data-enter>
+      <div class="sheet">
+        <div class="poster hero">
+          <div class="intro">
+            <h1>Windows apps,<br>native on <em>Linux.</em></h1>
+            <p>Give your coding agent the tools to port a Windows app to Linux and verify it against the original.</p>
+            <div class="actions">
+              <a class="pill primary" href="#setup">Get started <svg class="icon" aria-hidden="true"><use href="#down"/></svg></a>
+              <a class="link" href="docs.html">Read the docs <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+            </div>
+          </div>
+          <canvas id="form" width="1200" height="1200" aria-hidden="true"></canvas>
+        </div>
+      </div>
+    </section>
+    <section id="workflow">
+      <div class="sheet spread">
+        <div class="poster paper copy">
+          <h2>How it <em>works</em></h2>
+          <div class="chapters">
+            <details name="steps" open>
+              <summary>Find Windows dependencies</summary>
+              <p>Scan the code for calls that depend on Windows. In this example, the app saves a sales report to a hardcoded Windows path.</p>
+              <pre><code>linux-anything assess .</code></pre>
+            </details>
+            <details name="steps">
+              <summary>Record a Windows run</summary>
+              <p>Run the app on Windows and record the file it writes. Export the result so you can test against the same numbers on Linux.</p>
+              <pre><code>linux-anything record --profile original --id windows
+linux-anything export windows --out windows.labundle</code></pre>
+            </details>
+            <details name="steps">
+              <summary>Replay on Linux</summary>
+              <p>Your agent replaces the Windows path with the Linux documents directory. Run the same scenario on the port and capture the new file.</p>
+              <pre><code>linux-anything import windows.labundle
+linux-anything replay --baseline windows --build linux --id candidate</code></pre>
+            </details>
+            <details name="steps">
+              <summary>Compare the results</summary>
+              <p>Compare the two reports. Try changing one value in the Linux file to see the gate flag the difference.</p>
+              <pre><code>linux-anything diff --run candidate
+linux-anything gate --run candidate</code></pre>
+            </details>
+          </div>
+        </div>
+        <div class="poster art example">
+          <canvas id="case" width="1120" height="960" aria-hidden="true"></canvas>
+          <div class="result">
+            <output id="sample" aria-live="polite"></output>
+            <span class="bundle" aria-hidden="true" hidden>windows.labundle</span>
+            <button id="change" hidden>Change one value</button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="coverage">
+      <div class="sheet spread">
+        <div class="poster blue copy">
+          <h2>Porting <em>checks</em></h2>
+          <div class="chapters">
+            <details name="scope" open>
+              <summary>Source and builds</summary>
+              <p>Recognizes 32 languages, from project detection to syntax analysis. Checks build settings and compares memory layouts across language boundaries.</p>
+              <a class="link" href="docs.html#languages">See language support <svg class="icon" aria-hidden="true"><use href="#external"/></svg></a>
+            </details>
+            <details name="scope" id="observers">
+              <summary>App behavior</summary>
+              <label>Check <select id="observer"></select></label>
+              <p id="observation" aria-live="polite"></p>
+            </details>
+            <details name="scope">
+              <summary>Binaries and dependencies</summary>
+              <p>Inspect .NET assemblies, DLLs, installers and bundled apps without launching them. Trace the Linux libraries each binary needs.</p>
+            </details>
+            <details name="scope">
+              <summary>Linux packages</summary>
+              <p>Test installation, replay and removal for DEB, RPM, PKGBUILD, Nix, AppImage and Flatpak packages.</p>
+            </details>
+          </div>
+        </div>
+        <div class="poster art green"><canvas id="inspection" width="1120" height="960" aria-hidden="true"></canvas></div>
+      </div>
+    </section>
+    <section id="setup">
+      <div class="sheet">
+        <div class="poster setup">
+          <div>
+            <h2>Install the <em>CLI</em></h2>
+            <p>Install linux-anything, then connect your coding agent. Both commands run locally.</p>
+          </div>
+          <div class="commands">
+            <div role="group" class="choices" aria-label="Install method">
+              <button data-install="npm" aria-pressed="true">npm</button>
+              <button data-install="binstall" aria-pressed="false">Cargo binstall</button>
+              <button data-install="cargo" aria-pressed="false">Cargo</button>
+            </div>
+            <pre><code id="install-command">npm install -g linux-anything</code></pre>
+            <label>Agent
+              <select id="agent">
+                <option value="all">Auto-detect</option>
+                <option value="antigravity">Antigravity</option>
+                <option value="claude">Claude Code</option>
+                <option value="t3code">T3 Code</option>
+                <option value="cursor">Cursor</option>
+                <option value="vscode">VS Code / Copilot</option>
+                <option value="zed">Zed</option>
+                <option value="windsurf">Windsurf</option>
+                <option value="codex">Codex</option>
+                <option value="cline">Cline</option>
+                <option value="roo">Roo Code</option>
+                <option value="kiro">Kiro</option>
+                <option value="gemini-cli">Gemini CLI</option>
+                <option value="opencode">OpenCode</option>
+              </select>
+            </label>
+            <pre><code id="setup-command">linux-anything setup</code></pre>
+            <details id="options">
+              <summary>Setup options</summary>
+              <label><input type="checkbox" id="project">Only this project</label>
+              <label><input type="checkbox" id="execute">Allow writes and execution</label>
+              <div id="preview"></div>
+            </details>
+            <button class="pill primary" id="copy-both">Copy both commands <svg class="icon" aria-hidden="true"><use href="#copy"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="first-prompt">
+      <div class="sheet">
+        <div class="poster night">
+          <canvas id="landscape" width="1600" height="800" aria-hidden="true"></canvas>
+          <div>
+            <h2>What stands<br>between this app<br>and <em>Linux?</em></h2>
+            <button class="pill primary" id="copy-prompt">Copy agent prompt <svg class="icon" aria-hidden="true"><use href="#copy"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <a class="brand" href="#overview"><img src="mark.svg" alt="" width="36" height="36">linux-anything</a>
+    <div>
+      <a href="docs.html#agents">CLI and MCP</a>
+      <a href="docs.html#scenarios">Scenarios</a>
+      <a href="llms.txt">llms.txt</a>
+    </div>
+    <small>GPL-3.0-only · Generated code is 0BSD</small>
+  </footer>
+  <div role="status" id="notice"></div>
+</body>
+</html>

@@ -1,0 +1,107 @@
+[profiles.original]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["original"]
+
+[profiles.linux]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["linux"]
+
+[profiles.seek]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["seek"]
+
+[profiles.drop]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["drop"]
+
+[profiles.duplicate]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["duplicate"]
+
+[profiles.render]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["render"]
+
+[profiles.damage]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["damage"]
+
+[profiles.drift]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["drift"]
+
+[profiles.offset]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["offset"]
+
+[profiles.mute]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["mute"]
+
+[profiles.attenuate]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["attenuate"]
+
+[profiles.pts]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["pts"]
+
+[profiles.wrongsize]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["wrongsize"]
+
+[profiles.noaudio]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["noaudio"]
+
+[profiles.corrupt]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["corrupt"]
+
+[profiles.recode]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["recode"]
+
+[profiles.missing]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["missing"]
+
+[profiles.jitter]
+tool = "cut"
+program = "python"
+script = "cut.py"
+args = ["jitter"]

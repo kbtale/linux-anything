@@ -1,0 +1,75 @@
+id = "service.restart"
+capability = "service"
+observers = ["process", "service", "preferences", "http", "ipc", "credentials"]
+
+[[steps]]
+run = ["theme-service"]
+expect_exit = 0
+expect_preference = "dark"
+
+[[steps.requests]]
+protocol = "ipc"
+body = "ping"
+expect_body = "pong"
+
+[[steps.requests]]
+protocol = "http"
+method = "PUT"
+path = "/session"
+credential = "valid"
+expect_status = 201
+
+[[steps.requests]]
+protocol = "http"
+method = "PUT"
+path = "/theme"
+body = "dark"
+credential = "valid"
+expect_status = 204
+
+[[steps.requests]]
+protocol = "ipc"
+body = "stop"
+expect_body = "bye"
+
+[[steps]]
+run = ["theme-service"]
+expect_exit = 0
+expect_preference = "dark"
+
+[[steps.requests]]
+protocol = "http"
+path = "/theme"
+credential = "denied"
+expect_status = 403
+expect_body = "denied"
+
+[[steps.requests]]
+protocol = "http"
+path = "/theme"
+credential = "valid"
+expect_status = 200
+expect_body = "dark"
+
+[[steps.requests]]
+protocol = "http"
+path = "/disconnect"
+expect_outcome = "disconnect"
+
+[[steps.requests]]
+protocol = "http"
+path = "/slow"
+timeout_ms = 100
+expect_outcome = "timeout"
+
+[[steps.requests]]
+protocol = "http"
+path = "/theme"
+credential = "valid"
+expect_status = 200
+expect_body = "dark"
+
+[[steps.requests]]
+protocol = "ipc"
+body = "stop"
+expect_body = "bye"

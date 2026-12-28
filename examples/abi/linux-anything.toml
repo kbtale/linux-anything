@@ -1,0 +1,11 @@
+[profiles.original]
+tool = "ledger"
+program = "dist/ledger-win.exe"
+
+[profiles.linux-x64]
+tool = "ledger"
+program = "dist/ledger-x64"
+
+[profiles.linux-arm64]
+tool = "ledger"
+program = "dist/ledger-arm64"

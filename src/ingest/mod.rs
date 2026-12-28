@@ -1,0 +1,1403 @@
+pub mod archive;
+pub mod bundles;
+pub mod managed;
+pub mod native;
+
+use crate::{
+    behavior::{model::digest, storage},
+    bindings, languages, rules, syntax,
+};
+use anyhow::{Context, Result, bail, ensure};
+use bundles::{BundleInfo, ExtractedFile, OpaqueItem};
+use clap::Subcommand;
+use managed::{ManagedInfo, UiTrace};
+use native::{AppBundleInfo, MachOInfo, MsiInfo, PeInfo};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    process::ExitCode,
+};
+use walkdir::WalkDir;
+
+const DEFAULT_MAX_FILES: usize = 1024;
+const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_INPUT_FILE: u64 = 256 * 1024 * 1024;
+
+#[derive(Subcommand)]
+pub enum Action {
+    #[command(
+        about = "Analyze distributed bundles, managed assemblies and native binaries without executing them"
+    )]
+    Ingest {
+        path: Option<PathBuf>,
+        #[arg(long, value_name = "DIR")]
+        unpack: Option<PathBuf>,
+        #[arg(long, value_name = "FILE")]
+        verify: Option<PathBuf>,
+        #[arg(long, default_value_t = DEFAULT_MAX_FILES)]
+        max_files: usize,
+        #[arg(long, default_value_t = DEFAULT_MAX_BYTES)]
+        max_bytes: u64,
+    },
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IngestFinding {
+    pub artifact: String,
+    pub source: String,
+    pub line: usize,
+    pub rule: String,
+    pub api: String,
+    pub capability: String,
+    pub recommendation: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IncompatibleDep {
+    pub artifact: String,
+    pub name: String,
+    pub kind: String,
+    pub platform: String,
+    pub reason: String,
+    pub rule: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ArtifactReport {
+    pub path: String,
+    pub track: u8,
+    pub kind: String,
+    pub size: u64,
+    pub sha256: String,
+    pub entry_points: Vec<String>,
+    pub bundle: Option<BundleInfo>,
+    pub managed: Option<ManagedInfo>,
+    pub pe: Option<PeInfo>,
+    pub msi: Option<MsiInfo>,
+    pub macho: Option<MachOInfo>,
+    pub app_bundle: Option<AppBundleInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProvenanceEntry {
+    pub path: String,
+    pub origin: String,
+    pub kind: String,
+    pub size: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProvenanceHashable {
+    schema_version: u8,
+    source_path: String,
+    source_sha256: String,
+    source_size: u64,
+    entries: Vec<ProvenanceEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Provenance {
+    pub schema_version: u8,
+    pub source_path: String,
+    pub source_sha256: String,
+    pub source_size: u64,
+    pub entries: Vec<ProvenanceEntry>,
+    pub provenance_sha256: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct IngestReport {
+    pub schema_version: u8,
+    pub input: String,
+    pub strategy: String,
+    pub entry_points: Vec<String>,
+    pub artifacts: Vec<ArtifactReport>,
+    pub findings: Vec<IngestFinding>,
+    pub incompatible_dependencies: Vec<IncompatibleDep>,
+    pub ui_traces: Vec<UiTrace>,
+    pub opaque: Vec<OpaqueItem>,
+    pub warnings: Vec<String>,
+    pub provenance: Option<Provenance>,
+}
+
+fn is_windows_system_dll(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let stem = lower.trim_end_matches(".dll");
+    matches!(
+        stem,
+        "kernel32"
+            | "user32"
+            | "advapi32"
+            | "gdi32"
+            | "shell32"
+            | "ole32"
+            | "oleaut32"
+            | "ws2_32"
+            | "winhttp"
+            | "wininet"
+            | "winmm"
+            | "comdlg32"
+            | "comctl32"
+            | "shlwapi"
+            | "ntdll"
+            | "crypt32"
+            | "secur32"
+            | "setupapi"
+            | "hid"
+            | "winusb"
+            | "d3d9"
+            | "d3d10"
+            | "d3d11"
+            | "d3d12"
+            | "dxgi"
+            | "mfplat"
+            | "mfreadwrite"
+            | "xinput1_3"
+            | "xinput1_4"
+            | "version"
+            | "imm32"
+            | "dwmapi"
+            | "ucrtbase"
+            | "msvcrt"
+    ) || stem.starts_with("api-ms-win-")
+        || stem.starts_with("vcruntime")
+        || stem.starts_with("msvcp")
+}
+
+fn rule_for_dll(dll: &str) -> Option<&'static rules::Rule> {
+    let lower = dll.to_ascii_lowercase();
+    let stem = lower.trim_end_matches(".dll");
+    match stem {
+        "advapi32" => rules::lookup("advapi32.dll"),
+        "user32" => rules::lookup("user32.dll"),
+        "kernel32" => rules::lookup("kernel32.dll"),
+        "ws2_32" => rules::lookup("WSAStartup"),
+        "winmm" => rules::lookup("waveOutOpen"),
+        "mfplat" | "mfreadwrite" => rules::lookup("MFStartup"),
+        _ => rules::lookup(dll),
+    }
+}
+
+fn mac_framework_rule(dylib: &str) -> Option<(&'static str, &'static str)> {
+    let checks = [
+        ("AppKit", "mac.window"),
+        ("Cocoa", "mac.window"),
+        ("SwiftUI", "mac.window"),
+        ("CoreAudio", "mac.media"),
+        ("AVFoundation", "mac.media"),
+        ("CoreMIDI", "mac.midi"),
+        ("Security", "mac.keychain"),
+        ("IOKit", "mac.power"),
+    ];
+    for (fw, rule_id) in checks {
+        if dylib.contains(&format!("/{fw}.framework/"))
+            || dylib.contains(&format!("{fw}.framework"))
+        {
+            return Some((fw, rule_id));
+        }
+    }
+    None
+}
+
+fn scan_script_bytes(
+    artifact: &str,
+    rel_path: &str,
+    bytes: &[u8],
+    findings: &mut Vec<IngestFinding>,
+    warnings: &mut Vec<String>,
+) {
+    let Some(spec) = languages::lookup(rel_path) else {
+        return;
+    };
+    if spec.analysis == "inventory" || bytes.len() > 4 * 1024 * 1024 {
+        return;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return;
+    };
+    let mut index = syntax::Index::default();
+    let platform = "windows";
+    match spec.analysis {
+        "bindings" => bindings::targeted(&mut index, rel_path, spec.name, text),
+        "syntax" => {
+            let key = if rel_path.to_ascii_lowercase().ends_with(".tsx") {
+                "TSX"
+            } else {
+                spec.name
+            };
+            if let Ok(mut parser) = syntax::parser(key)
+                && let Err(e) = index.add(&mut parser, rel_path, text, platform, warnings)
+            {
+                warnings.push(format!("{artifact}!{rel_path}: {e}"));
+                return;
+            }
+        }
+        _ => return,
+    }
+    for r in index.references {
+        if let Some(rule) = rules::lookup(&r.name)
+            && rule.platform != "linux"
+        {
+            findings.push(IngestFinding {
+                artifact: artifact.to_string(),
+                source: rel_path.to_string(),
+                line: r.site.line,
+                rule: rule.id.to_string(),
+                api: r.name,
+                capability: rule.capability.to_string(),
+                recommendation: r.advice.unwrap_or(rule.recommendation).to_string(),
+            });
+        }
+    }
+}
+
+fn record_pe_findings(
+    artifact: &str,
+    pe: &PeInfo,
+    findings: &mut Vec<IngestFinding>,
+    incompat: &mut Vec<IncompatibleDep>,
+    opaque: &mut Vec<OpaqueItem>,
+    raw: &[u8],
+    is_native_only: bool,
+) {
+    for imp in &pe.imports {
+        let win_dll =
+            is_windows_system_dll(&imp.dll) || imp.dll.to_ascii_lowercase().ends_with(".dll");
+        if win_dll {
+            let matched = imp
+                .functions
+                .iter()
+                .find_map(|f| rules::lookup(f))
+                .or_else(|| rule_for_dll(&imp.dll));
+            incompat.push(IncompatibleDep {
+                artifact: artifact.to_string(),
+                name: imp.dll.clone(),
+                kind: if imp.delay_loaded {
+                    "pe-delay-import"
+                } else {
+                    "pe-import"
+                }
+                .into(),
+                platform: "windows".into(),
+                reason: format!("PE {} imports Windows library {}", pe.arch, imp.dll),
+                rule: matched.map(|r| r.id.to_string()),
+            });
+        }
+        for func in &imp.functions {
+            if let Some(rule) = rules::lookup(func)
+                && rule.platform != "linux"
+            {
+                findings.push(IngestFinding {
+                    artifact: artifact.to_string(),
+                    source: imp.dll.clone(),
+                    line: 0,
+                    rule: rule.id.to_string(),
+                    api: func.clone(),
+                    capability: rule.capability.to_string(),
+                    recommendation: rule.recommendation.to_string(),
+                });
+            }
+        }
+    }
+    if is_native_only
+        && let Some(text_sec) = pe.sections.iter().find(|s| s.name == ".text")
+        && text_sec.raw_size > 0
+    {
+        let start = text_sec.raw_offset as usize;
+        let end = start.saturating_add(text_sec.raw_size as usize);
+        let sha = raw.get(start..end).map(digest);
+        opaque.push(OpaqueItem {
+            path: format!("{artifact}#.text"),
+            kind: "native-machine-code".into(),
+            reason: format!(
+                "stripped or compiled {} machine code section (.text)",
+                pe.arch
+            ),
+            size: u64::from(text_sec.raw_size),
+            sha256: sha,
+        });
+    }
+}
+
+fn record_macho_findings(
+    artifact: &str,
+    macho: &MachOInfo,
+    findings: &mut Vec<IngestFinding>,
+    incompat: &mut Vec<IncompatibleDep>,
+) {
+    let mut seen_dylibs = BTreeSet::new();
+    for slice in &macho.slices {
+        for dylib in &slice.dylibs {
+            if !seen_dylibs.insert(dylib.clone()) {
+                continue;
+            }
+            let fw_rule = mac_framework_rule(dylib);
+            incompat.push(IncompatibleDep {
+                artifact: artifact.to_string(),
+                name: dylib.clone(),
+                kind: "macho-dylib".into(),
+                platform: "macos".into(),
+                reason: format!("Mach-O {} slice links Apple library {dylib}", slice.arch),
+                rule: fw_rule.map(|(_, r)| r.to_string()),
+            });
+            if let Some((api, rule_id)) = fw_rule
+                && let Some(rule) = rules::RULES.iter().find(|r| r.id == rule_id)
+            {
+                findings.push(IngestFinding {
+                    artifact: artifact.to_string(),
+                    source: dylib.clone(),
+                    line: 0,
+                    rule: rule.id.to_string(),
+                    api: api.to_string(),
+                    capability: rule.capability.to_string(),
+                    recommendation: rule.recommendation.to_string(),
+                });
+            }
+        }
+    }
+}
+
+fn read_bounded_file(path: &Path) -> Result<Vec<u8>> {
+    let meta = fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
+    ensure!(
+        meta.is_file(),
+        "expected a regular file: {}",
+        path.display()
+    );
+    ensure!(
+        meta.len() <= MAX_INPUT_FILE,
+        "{} exceeds {} byte limit",
+        path.display(),
+        MAX_INPUT_FILE
+    );
+    fs::read(path).with_context(|| format!("read {}", path.display()))
+}
+
+struct PendingWrite {
+    rel: String,
+    origin: String,
+    kind: String,
+    data: Vec<u8>,
+}
+
+struct IngestCtx {
+    max_files: usize,
+    max_bytes: u64,
+    findings: Vec<IngestFinding>,
+    incompat: Vec<IncompatibleDep>,
+    ui_traces: Vec<UiTrace>,
+    opaque: Vec<OpaqueItem>,
+    warnings: Vec<String>,
+    pending: Vec<PendingWrite>,
+}
+
+fn ingest_single_file(
+    file_path: &Path,
+    display_rel: &str,
+    ctx: &mut IngestCtx,
+) -> Result<Option<ArtifactReport>> {
+    let max_files = ctx.max_files;
+    let max_bytes = ctx.max_bytes;
+    let findings = &mut ctx.findings;
+    let incompat = &mut ctx.incompat;
+    let ui_traces = &mut ctx.ui_traces;
+    let opaque = &mut ctx.opaque;
+    let warnings = &mut ctx.warnings;
+    let pending_writes = &mut ctx.pending;
+    let data = read_bounded_file(file_path)?;
+    let size = data.len() as u64;
+    let sha256 = digest(&data);
+    let lower = display_rel.to_ascii_lowercase();
+    let ext = Path::new(&lower)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("");
+
+    if ext == "asar" {
+        let mut bundle = bundles::parse_asar(&data, file_path, max_files, max_bytes)?;
+        for ef in &bundle.extracted {
+            scan_script_bytes(display_rel, &ef.path, &ef.data, findings, warnings);
+            if ef.kind == "native-extension" {
+                let mut pe_reason = format!("native extension {} inside ASAR bundle", ef.path);
+                let mut dep_rule = None;
+                if ef.data.starts_with(b"MZ")
+                    && let Ok(pe) = native::parse_pe(&ef.data)
+                {
+                    pe_reason = format!(
+                        "Windows PE {} native addon {} inside ASAR bundle",
+                        pe.arch, ef.path
+                    );
+                    dep_rule = pe
+                        .imports
+                        .iter()
+                        .find_map(|i| {
+                            i.functions
+                                .iter()
+                                .find_map(|f| rules::lookup(f))
+                                .or_else(|| rule_for_dll(&i.dll))
+                        })
+                        .map(|r| r.id.to_string());
+                    record_pe_findings(
+                        &format!("{display_rel}!{}", ef.path),
+                        &pe,
+                        findings,
+                        incompat,
+                        opaque,
+                        &ef.data,
+                        true,
+                    );
+                }
+                incompat.push(IncompatibleDep {
+                    artifact: display_rel.to_string(),
+                    name: ef.path.clone(),
+                    kind: "native-extension".into(),
+                    platform: if ef.data.starts_with(b"MZ")
+                        || ef.path.to_ascii_lowercase().ends_with(".dll")
+                    {
+                        "windows"
+                    } else if native::is_macho(&ef.data)
+                        || ef.path.to_ascii_lowercase().ends_with(".dylib")
+                    {
+                        "macos"
+                    } else {
+                        "unknown"
+                    }
+                    .into(),
+                    reason: pe_reason,
+                    rule: dep_rule,
+                });
+            }
+            pending_writes.push(PendingWrite {
+                rel: format!("extracted/{}", ef.path),
+                origin: format!("{display_rel}!{}", ef.path),
+                kind: ef.kind.to_string(),
+                data: ef.data.clone(),
+            });
+        }
+        opaque.extend(bundle.opaque.clone());
+        let entry_points = bundle.entry_points.clone();
+        bundle.extracted = Vec::new();
+        return Ok(Some(ArtifactReport {
+            path: display_rel.to_string(),
+            track: 2,
+            kind: "electron-asar".into(),
+            size,
+            sha256,
+            entry_points,
+            bundle: Some(bundle),
+            managed: None,
+            pe: None,
+            msi: None,
+            macho: None,
+            app_bundle: None,
+        }));
+    }
+
+    if ext == "jar" {
+        let mut bundle = bundles::parse_jar(&data, max_files, max_bytes)?;
+        for r in &bundle.java_native_refs {
+            let rule_id = if r.contains("win32") {
+                Some("win.dll".to_string())
+            } else {
+                None
+            };
+            incompat.push(IncompatibleDep {
+                artifact: display_rel.to_string(),
+                name: r.clone(),
+                kind: "java-native-binding".into(),
+                platform: if r.contains("win32") {
+                    "windows"
+                } else {
+                    "cross-platform"
+                }
+                .into(),
+                reason: "Java bytecode references JNI/JNA native boundary".into(),
+                rule: rule_id,
+            });
+        }
+        for ef in &bundle.extracted {
+            if ef.kind == "native-extension" {
+                incompat.push(IncompatibleDep {
+                    artifact: display_rel.to_string(),
+                    name: ef.path.clone(),
+                    kind: "jar-native-library".into(),
+                    platform: if ef.data.starts_with(b"MZ")
+                        || ef.path.to_ascii_lowercase().ends_with(".dll")
+                    {
+                        "windows"
+                    } else if native::is_macho(&ef.data) {
+                        "macos"
+                    } else {
+                        "unknown"
+                    }
+                    .into(),
+                    reason: format!("bundled native library {} inside JAR", ef.path),
+                    rule: Some("win.dll".into()),
+                });
+            }
+            pending_writes.push(PendingWrite {
+                rel: format!("extracted/{}", ef.path),
+                origin: format!("{display_rel}!{}", ef.path),
+                kind: ef.kind.to_string(),
+                data: ef.data.clone(),
+            });
+        }
+        opaque.extend(bundle.opaque.clone());
+        let entry_points = bundle.entry_points.clone();
+        bundle.extracted = Vec::new();
+        return Ok(Some(ArtifactReport {
+            path: display_rel.to_string(),
+            track: 2,
+            kind: "jar".into(),
+            size,
+            sha256,
+            entry_points,
+            bundle: Some(bundle),
+            managed: None,
+            pe: None,
+            msi: None,
+            macho: None,
+            app_bundle: None,
+        }));
+    }
+
+    if ext == "nw" || lower.ends_with("package.nw") {
+        let mut bundle = bundles::parse_nw_zip(&data, "nwjs", max_files, max_bytes)?;
+        process_bundle_extracted(
+            display_rel,
+            &bundle.extracted,
+            findings,
+            incompat,
+            opaque,
+            warnings,
+            pending_writes,
+        );
+        opaque.extend(bundle.opaque.clone());
+        let entry_points = bundle.entry_points.clone();
+        bundle.extracted = Vec::new();
+        return Ok(Some(ArtifactReport {
+            path: display_rel.to_string(),
+            track: 2,
+            kind: "nwjs".into(),
+            size,
+            sha256,
+            entry_points,
+            bundle: Some(bundle),
+            managed: None,
+            pe: None,
+            msi: None,
+            macho: None,
+            app_bundle: None,
+        }));
+    }
+
+    if ext == "pyz" {
+        let mut bundle = bundles::parse_pyz_zipapp(&data, max_files, max_bytes)?;
+        process_bundle_extracted(
+            display_rel,
+            &bundle.extracted,
+            findings,
+            incompat,
+            opaque,
+            warnings,
+            pending_writes,
+        );
+        opaque.extend(bundle.opaque.clone());
+        let entry_points = bundle.entry_points.clone();
+        bundle.extracted = Vec::new();
+        return Ok(Some(ArtifactReport {
+            path: display_rel.to_string(),
+            track: 2,
+            kind: "python-zipapp".into(),
+            size,
+            sha256,
+            entry_points,
+            bundle: Some(bundle),
+            managed: None,
+            pe: None,
+            msi: None,
+            macho: None,
+            app_bundle: None,
+        }));
+    }
+
+    if ext == "msi" || data.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
+        let msi = native::parse_msi(&data)?;
+        for cab in &msi.embedded_cabs {
+            opaque.push(OpaqueItem {
+                path: format!("{display_rel}!{}", cab.name),
+                kind: "msi-cab".into(),
+                reason: "embedded Microsoft Cabinet archive inside MSI".into(),
+                size: cab.size as u64,
+                sha256: Some(cab.sha256.clone()),
+            });
+        }
+        return Ok(Some(ArtifactReport {
+            path: display_rel.to_string(),
+            track: 4,
+            kind: "msi".into(),
+            size,
+            sha256,
+            entry_points: Vec::new(),
+            bundle: None,
+            managed: None,
+            pe: None,
+            msi: Some(msi),
+            macho: None,
+            app_bundle: None,
+        }));
+    }
+
+    if data.starts_with(b"MZ") {
+        let pe = native::parse_pe(&data)?;
+        if pe.clr_header.is_some() {
+            let mut mgd = managed::parse_managed(&data, &pe, ext)?;
+            for imp in &mgd.native_imports {
+                incompat.push(IncompatibleDep {
+                    artifact: display_rel.to_string(),
+                    name: format!("{}!{}", imp.library, imp.entry_point),
+                    kind: "pinvoke".into(),
+                    platform: "windows".into(),
+                    reason: format!(
+                        "managed method {}.{} P/Invokes {}!{}",
+                        imp.owner_type, imp.method, imp.library, imp.entry_point
+                    ),
+                    rule: imp.rule.clone(),
+                });
+                if let Some(ref rid) = imp.rule
+                    && let Some(rule) = rules::RULES.iter().find(|r| r.id == rid.as_str())
+                {
+                    findings.push(IngestFinding {
+                        artifact: display_rel.to_string(),
+                        source: imp.owner_type.clone(),
+                        line: 0,
+                        rule: rule.id.to_string(),
+                        api: imp.entry_point.clone(),
+                        capability: rule.capability.to_string(),
+                        recommendation: rule.recommendation.to_string(),
+                    });
+                }
+            }
+            for api in &mgd.os_api_calls {
+                let rule_id = if api.starts_with("Microsoft.Win32.Registry") {
+                    Some("win.registry")
+                } else if api.contains("MessageBox") {
+                    Some("win.window")
+                } else {
+                    None
+                };
+                if let Some(rid) = rule_id
+                    && let Some(rule) = rules::RULES.iter().find(|r| r.id == rid)
+                {
+                    findings.push(IngestFinding {
+                        artifact: display_rel.to_string(),
+                        source: mgd.assembly_name.clone(),
+                        line: 0,
+                        rule: rule.id.to_string(),
+                        api: api.clone(),
+                        capability: rule.capability.to_string(),
+                        recommendation: rule.recommendation.to_string(),
+                    });
+                }
+            }
+            for msg in &mgd.opaque_baml {
+                opaque.push(OpaqueItem {
+                    path: display_rel.to_string(),
+                    kind: "baml-unknown-record".into(),
+                    reason: msg.clone(),
+                    size: 0,
+                    sha256: None,
+                });
+            }
+            for res in &mut mgd.resources {
+                if let Some(ref raw_res) = res.data {
+                    let clean_name = archive::safe_rel_path(&res.name.replace('!', "/"))
+                        .unwrap_or_else(|_| "resource.bin".into());
+                    pending_writes.push(PendingWrite {
+                        rel: format!("extracted/{clean_name}"),
+                        origin: format!("{display_rel}!{}", res.name),
+                        kind: res.kind.clone(),
+                        data: raw_res.clone(),
+                    });
+                    res.data = None;
+                }
+            }
+            ui_traces.extend(mgd.ui_traces.clone());
+            let entry_points = mgd.entry_point.iter().cloned().collect();
+            let kind = if mgd.is_winrt {
+                "winrt-metadata"
+            } else {
+                "dotnet-assembly"
+            };
+            return Ok(Some(ArtifactReport {
+                path: display_rel.to_string(),
+                track: 3,
+                kind: kind.into(),
+                size,
+                sha256,
+                entry_points,
+                bundle: None,
+                managed: Some(mgd),
+                pe: Some(pe),
+                msi: None,
+                macho: None,
+                app_bundle: None,
+            }));
+        }
+
+        if let Some(sea_res) = bundles::parse_node_sea(&data, Some(&pe), None, max_files, max_bytes)
+        {
+            let mut bundle = sea_res?;
+            process_bundle_extracted(
+                display_rel,
+                &bundle.extracted,
+                findings,
+                incompat,
+                opaque,
+                warnings,
+                pending_writes,
+            );
+            opaque.extend(bundle.opaque.clone());
+            let entry_points = bundle.entry_points.clone();
+            bundle.extracted = Vec::new();
+            record_pe_findings(display_rel, &pe, findings, incompat, opaque, &data, false);
+            return Ok(Some(ArtifactReport {
+                path: display_rel.to_string(),
+                track: 2,
+                kind: "node-sea".into(),
+                size,
+                sha256,
+                entry_points,
+                bundle: Some(bundle),
+                managed: None,
+                pe: Some(pe),
+                msi: None,
+                macho: None,
+                app_bundle: None,
+            }));
+        }
+
+        if bundles::has_pyinstaller(&data) {
+            let mut bundle = bundles::parse_pyinstaller(&data, max_files, max_bytes)?;
+            process_bundle_extracted(
+                display_rel,
+                &bundle.extracted,
+                findings,
+                incompat,
+                opaque,
+                warnings,
+                pending_writes,
+            );
+            opaque.extend(bundle.opaque.clone());
+            let entry_points = bundle.entry_points.clone();
+            bundle.extracted = Vec::new();
+            record_pe_findings(display_rel, &pe, findings, incompat, opaque, &data, false);
+            return Ok(Some(ArtifactReport {
+                path: display_rel.to_string(),
+                track: 2,
+                kind: "pyinstaller".into(),
+                size,
+                sha256,
+                entry_points,
+                bundle: Some(bundle),
+                managed: None,
+                pe: Some(pe),
+                msi: None,
+                macho: None,
+                app_bundle: None,
+            }));
+        }
+
+        if let Some(_overlay) = archive::find_zip_overlay(&data) {
+            let mut bundle = bundles::parse_nw_zip(&data, "nwjs-exe", max_files, max_bytes)?;
+            process_bundle_extracted(
+                display_rel,
+                &bundle.extracted,
+                findings,
+                incompat,
+                opaque,
+                warnings,
+                pending_writes,
+            );
+            opaque.extend(bundle.opaque.clone());
+            let entry_points = bundle.entry_points.clone();
+            bundle.extracted = Vec::new();
+            record_pe_findings(display_rel, &pe, findings, incompat, opaque, &data, false);
+            return Ok(Some(ArtifactReport {
+                path: display_rel.to_string(),
+                track: 2,
+                kind: "nwjs-exe".into(),
+                size,
+                sha256,
+                entry_points,
+                bundle: Some(bundle),
+                managed: None,
+                pe: Some(pe),
+                msi: None,
+                macho: None,
+                app_bundle: None,
+            }));
+        }
+
+        record_pe_findings(display_rel, &pe, findings, incompat, opaque, &data, true);
+        return Ok(Some(ArtifactReport {
+            path: display_rel.to_string(),
+            track: 4,
+            kind: if pe.is_dll { "pe-dll" } else { "pe-exe" }.into(),
+            size,
+            sha256,
+            entry_points: Vec::new(),
+            bundle: None,
+            managed: None,
+            pe: Some(pe),
+            msi: None,
+            macho: None,
+            app_bundle: None,
+        }));
+    }
+
+    if native::is_macho(&data) {
+        let macho = native::parse_macho(&data)?;
+        if let Some(sea_res) =
+            bundles::parse_node_sea(&data, None, Some(&macho), max_files, max_bytes)
+        {
+            let mut bundle = sea_res?;
+            process_bundle_extracted(
+                display_rel,
+                &bundle.extracted,
+                findings,
+                incompat,
+                opaque,
+                warnings,
+                pending_writes,
+            );
+            opaque.extend(bundle.opaque.clone());
+            let entry_points = bundle.entry_points.clone();
+            bundle.extracted = Vec::new();
+            record_macho_findings(display_rel, &macho, findings, incompat);
+            return Ok(Some(ArtifactReport {
+                path: display_rel.to_string(),
+                track: 2,
+                kind: "node-sea".into(),
+                size,
+                sha256,
+                entry_points,
+                bundle: Some(bundle),
+                managed: None,
+                pe: None,
+                msi: None,
+                macho: Some(macho),
+                app_bundle: None,
+            }));
+        }
+        record_macho_findings(display_rel, &macho, findings, incompat);
+        return Ok(Some(ArtifactReport {
+            path: display_rel.to_string(),
+            track: 4,
+            kind: "macho".into(),
+            size,
+            sha256,
+            entry_points: Vec::new(),
+            bundle: None,
+            managed: None,
+            pe: None,
+            msi: None,
+            macho: Some(macho),
+            app_bundle: None,
+        }));
+    }
+
+    if matches!(
+        ext,
+        "ps1" | "psm1" | "bat" | "cmd" | "vbs" | "sh" | "py" | "js" | "mjs" | "cjs"
+    ) {
+        let mut bundle = bundles::parse_script(display_rel, &data);
+        scan_script_bytes(display_rel, display_rel, &data, findings, warnings);
+        let entry_points = bundle.entry_points.clone();
+        bundle.extracted = Vec::new();
+        return Ok(Some(ArtifactReport {
+            path: display_rel.to_string(),
+            track: 2,
+            kind: "packaged-script".into(),
+            size,
+            sha256,
+            entry_points,
+            bundle: Some(bundle),
+            managed: None,
+            pe: None,
+            msi: None,
+            macho: None,
+            app_bundle: None,
+        }));
+    }
+
+    if ext == "zip" {
+        let mut bundle = bundles::parse_nw_zip(&data, "zip-bundle", max_files, max_bytes)?;
+        process_bundle_extracted(
+            display_rel,
+            &bundle.extracted,
+            findings,
+            incompat,
+            opaque,
+            warnings,
+            pending_writes,
+        );
+        opaque.extend(bundle.opaque.clone());
+        let entry_points = bundle.entry_points.clone();
+        bundle.extracted = Vec::new();
+        return Ok(Some(ArtifactReport {
+            path: display_rel.to_string(),
+            track: 2,
+            kind: "zip-bundle".into(),
+            size,
+            sha256,
+            entry_points,
+            bundle: Some(bundle),
+            managed: None,
+            pe: None,
+            msi: None,
+            macho: None,
+            app_bundle: None,
+        }));
+    }
+
+    Ok(None)
+}
+
+fn process_bundle_extracted(
+    artifact: &str,
+    extracted: &[ExtractedFile],
+    findings: &mut Vec<IngestFinding>,
+    incompat: &mut Vec<IncompatibleDep>,
+    opaque: &mut Vec<OpaqueItem>,
+    warnings: &mut Vec<String>,
+    pending_writes: &mut Vec<PendingWrite>,
+) {
+    for ef in extracted {
+        scan_script_bytes(artifact, &ef.path, &ef.data, findings, warnings);
+        if ef.kind == "native-extension" {
+            let mut platform = "unknown";
+            let mut rule = None;
+            let mut reason = format!("native extension {} inside {artifact}", ef.path);
+            if ef.data.starts_with(b"MZ")
+                && let Ok(pe) = native::parse_pe(&ef.data)
+            {
+                platform = "windows";
+                reason = format!("Windows PE {} native extension {}", pe.arch, ef.path);
+                rule = pe
+                    .imports
+                    .iter()
+                    .find_map(|i| rule_for_dll(&i.dll))
+                    .map(|r| r.id.to_string());
+                record_pe_findings(
+                    &format!("{artifact}!{}", ef.path),
+                    &pe,
+                    findings,
+                    incompat,
+                    opaque,
+                    &ef.data,
+                    true,
+                );
+            } else if native::is_macho(&ef.data)
+                && let Ok(macho) = native::parse_macho(&ef.data)
+            {
+                platform = "macos";
+                reason = format!("Mach-O native extension {}", ef.path);
+                record_macho_findings(
+                    &format!("{artifact}!{}", ef.path),
+                    &macho,
+                    findings,
+                    incompat,
+                );
+            }
+            incompat.push(IncompatibleDep {
+                artifact: artifact.to_string(),
+                name: ef.path.clone(),
+                kind: "native-extension".into(),
+                platform: platform.into(),
+                reason,
+                rule,
+            });
+        }
+        pending_writes.push(PendingWrite {
+            rel: format!("extracted/{}", ef.path),
+            origin: format!("{artifact}!{}", ef.path),
+            kind: ef.kind.to_string(),
+            data: ef.data.clone(),
+        });
+    }
+}
+
+fn write_unpacked(
+    target_dir: &Path,
+    source_path: &Path,
+    pending: &[PendingWrite],
+    max_files: usize,
+    max_bytes: u64,
+) -> Result<Provenance> {
+    if target_dir.exists() {
+        ensure!(
+            target_dir.is_dir(),
+            "unpack target is not a directory: {}",
+            target_dir.display()
+        );
+        ensure!(
+            fs::read_dir(target_dir)?.next().is_none(),
+            "unpack target directory must be empty: {}",
+            target_dir.display()
+        );
+    } else {
+        fs::create_dir_all(target_dir)?;
+    }
+    let root = target_dir.canonicalize()?;
+    ensure!(
+        pending.len() <= max_files,
+        "extracted file count {} exceeds limit {max_files}",
+        pending.len()
+    );
+    let mut total = 0u64;
+    let mut entries = Vec::with_capacity(pending.len());
+    for item in pending {
+        let rel = archive::safe_rel_path(&item.rel)?;
+        total = total
+            .checked_add(item.data.len() as u64)
+            .context("unpack size overflow")?;
+        ensure!(
+            total <= max_bytes,
+            "extracted bytes exceed limit {max_bytes}"
+        );
+        let dest = root.join(&rel);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)?;
+            let cp = parent.canonicalize()?;
+            ensure!(
+                cp.starts_with(&root),
+                "unpack path escapes workspace: {rel}"
+            );
+        }
+        storage::write(&dest, &item.data, false)?;
+        entries.push(ProvenanceEntry {
+            path: rel,
+            origin: item.origin.clone(),
+            kind: item.kind.clone(),
+            size: item.data.len() as u64,
+            sha256: digest(&item.data),
+        });
+    }
+    entries.sort_by(|a, b| a.path.cmp(&b.path));
+    let (source_sha256, source_size) = if source_path.is_file() {
+        let bytes = read_bounded_file(source_path)?;
+        (digest(&bytes), bytes.len() as u64)
+    } else {
+        let mut dir_digests = BTreeMap::new();
+        let mut total_src = 0u64;
+        for e in WalkDir::new(source_path)
+            .follow_links(false)
+            .sort_by_file_name()
+        {
+            let e = e?;
+            if e.file_type().is_file() {
+                let rel = e
+                    .path()
+                    .strip_prefix(source_path)?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                let b = read_bounded_file(e.path())?;
+                total_src = total_src.saturating_add(b.len() as u64);
+                dir_digests.insert(rel, digest(&b));
+            }
+        }
+        (digest(&serde_json::to_vec(&dir_digests)?), total_src)
+    };
+    let hashable = ProvenanceHashable {
+        schema_version: 1,
+        source_path: source_path.display().to_string(),
+        source_sha256,
+        source_size,
+        entries,
+    };
+    let provenance_sha256 = digest(&serde_json::to_vec(&hashable)?);
+    let prov = Provenance {
+        schema_version: hashable.schema_version,
+        source_path: hashable.source_path,
+        source_sha256: hashable.source_sha256,
+        source_size: hashable.source_size,
+        entries: hashable.entries,
+        provenance_sha256,
+    };
+    storage::write(
+        &root.join("provenance.json"),
+        &serde_json::to_vec_pretty(&prov)?,
+        false,
+    )?;
+    Ok(prov)
+}
+
+pub fn verify_provenance(path: &Path) -> Result<Value> {
+    let prov_file = if path.is_dir() {
+        path.join("provenance.json")
+    } else {
+        path.to_path_buf()
+    };
+    let raw =
+        fs::read(&prov_file).with_context(|| format!("read provenance {}", prov_file.display()))?;
+    let prov: Provenance = serde_json::from_slice(&raw).context("invalid provenance JSON")?;
+    ensure!(
+        prov.schema_version == 1,
+        "unsupported provenance schema version"
+    );
+    let hashable = ProvenanceHashable {
+        schema_version: prov.schema_version,
+        source_path: prov.source_path.clone(),
+        source_sha256: prov.source_sha256.clone(),
+        source_size: prov.source_size,
+        entries: prov.entries.clone(),
+    };
+    let expected = digest(&serde_json::to_vec(&hashable)?);
+    ensure!(
+        expected == prov.provenance_sha256,
+        "provenance manifest digest mismatch"
+    );
+    let root = prov_file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .canonicalize()?;
+    for entry in &prov.entries {
+        let rel = archive::safe_rel_path(&entry.path)?;
+        let candidate = root.join(&rel);
+        let meta = fs::symlink_metadata(&candidate)
+            .with_context(|| format!("missing extracted file {rel}"))?;
+        ensure!(
+            meta.file_type().is_file(),
+            "extracted entry is not a regular file: {rel}"
+        );
+        let canon = candidate.canonicalize()?;
+        ensure!(
+            canon.starts_with(&root),
+            "extracted file escapes root: {rel}"
+        );
+        let bytes = read_bounded_file(&canon)?;
+        ensure!(
+            bytes.len() as u64 == entry.size && digest(&bytes) == entry.sha256,
+            "extracted file digest or size mismatch: {rel}"
+        );
+    }
+    Ok(json!({
+        "schema_version": 1,
+        "status": "verified",
+        "provenance": prov_file.display().to_string(),
+        "source_sha256": prov.source_sha256,
+        "files_verified": prov.entries.len(),
+    }))
+}
+
+pub fn ingest_path(
+    path: &Path,
+    unpack: Option<&Path>,
+    max_files: usize,
+    max_bytes: u64,
+) -> Result<IngestReport> {
+    ensure!(
+        path.exists(),
+        "input path does not exist: {}",
+        path.display()
+    );
+    ensure!(max_files > 0 && max_bytes > 0, "limits must be positive");
+    let mut artifacts = Vec::new();
+    let mut ctx = IngestCtx {
+        max_files,
+        max_bytes,
+        findings: Vec::new(),
+        incompat: Vec::new(),
+        ui_traces: Vec::new(),
+        opaque: Vec::new(),
+        warnings: Vec::new(),
+        pending: Vec::new(),
+    };
+
+    if path.is_dir()
+        && path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("app"))
+    {
+        let app = native::inspect_app_bundle(path)?;
+        let rel = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("app.app")
+            .to_string();
+        if let Some(ref macho) = app.macho {
+            record_macho_findings(&rel, macho, &mut ctx.findings, &mut ctx.incompat);
+        }
+        for res in &app.opaque_resources {
+            ctx.opaque.push(OpaqueItem {
+                path: format!("{rel}/Contents/Resources/{res}"),
+                kind: "apple-compiled-resource".into(),
+                reason: "compiled macOS resource bundle or asset catalog".into(),
+                size: 0,
+                sha256: None,
+            });
+        }
+        let entry_points = app.executable.iter().cloned().collect();
+        artifacts.push(ArtifactReport {
+            path: rel,
+            track: 4,
+            kind: "macos-app-bundle".into(),
+            size: 0,
+            sha256: String::new(),
+            entry_points,
+            bundle: None,
+            managed: None,
+            pe: None,
+            msi: None,
+            macho: None,
+            app_bundle: Some(app),
+        });
+    } else if path.is_file() {
+        let rel = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("artifact")
+            .to_string();
+        if let Some(art) = ingest_single_file(path, &rel, &mut ctx)? {
+            artifacts.push(art);
+        } else {
+            bail!("unrecognized binary or bundle format: {}", path.display());
+        }
+    } else {
+        for entry in WalkDir::new(path)
+            .follow_links(false)
+            .sort_by_file_name()
+            .into_iter()
+            .filter_entry(|e| {
+                e.depth() == 0
+                    || !matches!(e.file_name().to_str(), Some(".git" | ".linux-anything"))
+            })
+        {
+            let entry = entry?;
+            let rel = entry
+                .path()
+                .strip_prefix(path)?
+                .to_string_lossy()
+                .replace('\\', "/");
+            if entry.file_type().is_symlink() {
+                ctx.warnings.push(format!("{rel}: skipped symlink"));
+                continue;
+            }
+            if !entry.file_type().is_file() {
+                continue;
+            }
+            if rel.contains(".asar.unpacked/") {
+                continue;
+            }
+            if let Some(art) = ingest_single_file(entry.path(), &rel, &mut ctx)? {
+                artifacts.push(art);
+            }
+        }
+    }
+
+    let mut entry_points = Vec::new();
+    for a in &artifacts {
+        for ep in &a.entry_points {
+            entry_points.push(format!("{}: {ep}", a.path));
+        }
+    }
+    let has_s2 = artifacts.iter().any(|a| a.track == 2 || a.track == 3);
+    let strategy = if has_s2 {
+        "Framework / Runtime Migration"
+    } else {
+        "Binary Analysis and Subsystem Replacement"
+    }
+    .to_string();
+
+    let provenance = if let Some(dir) = unpack {
+        Some(write_unpacked(
+            dir,
+            path,
+            &ctx.pending,
+            max_files,
+            max_bytes,
+        )?)
+    } else {
+        None
+    };
+
+    Ok(IngestReport {
+        schema_version: 1,
+        input: path.display().to_string(),
+        strategy,
+        entry_points,
+        artifacts,
+        findings: ctx.findings,
+        incompatible_dependencies: ctx.incompat,
+        ui_traces: ctx.ui_traces,
+        opaque: ctx.opaque,
+        warnings: ctx.warnings,
+        provenance,
+    })
+}
+
+impl Action {
+    pub fn run(&self, json_output: bool) -> Result<ExitCode> {
+        match self {
+            Self::Ingest {
+                path,
+                unpack,
+                verify,
+                max_files,
+                max_bytes,
+            } => {
+                if let Some(prov) = verify {
+                    let v = verify_provenance(prov)?;
+                    if json_output {
+                        println!("{v}");
+                    } else {
+                        println!(
+                            "verified {} files from {}",
+                            v["files_verified"],
+                            v["provenance"].as_str().unwrap_or("")
+                        );
+                    }
+                    return Ok(ExitCode::SUCCESS);
+                }
+                let target = path.as_deref().unwrap_or_else(|| Path::new("."));
+                let report = ingest_path(target, unpack.as_deref(), *max_files, *max_bytes)?;
+                if json_output {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!(
+                        "{} artifacts | {} findings | {} incompatible dependencies | {} UI traces | {} opaque | {}",
+                        report.artifacts.len(),
+                        report.findings.len(),
+                        report.incompatible_dependencies.len(),
+                        report.ui_traces.len(),
+                        report.opaque.len(),
+                        report.strategy
+                    );
+                    for a in &report.artifacts {
+                        println!(
+                            "  [track {}] {} ({}){}",
+                            a.track,
+                            a.path,
+                            a.kind,
+                            if a.entry_points.is_empty() {
+                                String::new()
+                            } else {
+                                format!(" -> {}", a.entry_points.join(", "))
+                            }
+                        );
+                    }
+                }
+                Ok(ExitCode::SUCCESS)
+            }
+        }
+    }
+}

@@ -1,0 +1,31 @@
+id = "switch"
+capability = "loopback"
+observers = ["process", "audio"]
+
+[[steps]]
+run = ["mix", "-D", "first.wav", "mix1.wav", "vol", "0.5"]
+expect_exit = 0
+[steps.audio]
+input = "first.wav"
+output = "mix1.wav"
+sample_rate = 48000
+frames = 19200
+channels = 2
+max_delta = 0
+expect_gain_percent = 50
+reason = "Even PCM values halve exactly. A private digital monitor must return every sample within 150 ms."
+live = { route = "first", max_latency_us = 150000, max_delta = 0 }
+
+[[steps]]
+run = ["mix", "-D", "second.wav", "mix2.wav", "vol", "0.5"]
+expect_exit = 0
+[steps.audio]
+input = "second.wav"
+output = "mix2.wav"
+sample_rate = 48000
+frames = 19200
+channels = 2
+max_delta = 0
+expect_gain_percent = 50
+reason = "Require the same exact signal and 150 ms limit after reopening on another device."
+live = { route = "second", max_latency_us = 150000, max_delta = 0 }

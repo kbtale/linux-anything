@@ -1,0 +1,31 @@
+id = "helper.restart"
+capability = "preferences"
+observers = ["process","service","ipc"]
+
+[[steps]]
+run = ["helper"]
+expect_exit = 0
+
+[[steps.requests]]
+protocol = "ipc"
+body = "save amber"
+expect_body = "saved"
+
+[[steps.requests]]
+protocol = "ipc"
+body = "stop"
+expect_body = "bye"
+
+[[steps]]
+run = ["helper"]
+expect_exit = 0
+
+[[steps.requests]]
+protocol = "ipc"
+body = "get"
+expect_body = "amber"
+
+[[steps.requests]]
+protocol = "ipc"
+body = "stop"
+expect_body = "bye"

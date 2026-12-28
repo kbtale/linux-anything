@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "app": "ledgerbook",
+  "revision": "v1",
+  "storage_format": {
+    "header": "LEDGER-V1",
+    "record_layout": "<category>\\t<integer_cents>\\t<memo>\\n"
+  },
+  "commands": [
+    { "argv": ["init", "<file>"], "exit_ok": 0, "stdout": "ok init\\n" },
+    { "argv": ["add", "<file>", "<category>", "<cents>", "<memo>"], "exit_ok": 0, "stdout": "ok add <new_count>\\n" },
+    { "argv": ["balance", "<file>"], "exit_ok": 0, "stdout": "<sum_cents>\\n" },
+    { "argv": ["query", "<file>", "<category>"], "exit_ok": 0, "stdout": "matching rows followed by subtotal=<sum>\\n" },
+    { "argv": ["summary", "<file>"], "exit_ok": 0, "stdout": "alphabetical <category>=<sum>\\n lines" },
+    { "argv": ["export", "<file>"], "exit_ok": 0, "stdout": "LEDGER-V1 header and raw records" }
+  ],
+  "errors": {
+    "unknown_command": 1,
+    "invalid_amount": 2,
+    "missing_file": 3,
+    "corrupt_file": 4
+  }
+}

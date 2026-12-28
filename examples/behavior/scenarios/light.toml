@@ -1,0 +1,22 @@
+id = "settings.light"
+capability = "settings"
+fixture = "fresh-profile"
+required = true
+observers = ["process", "preferences", "filesystem"]
+
+[[steps]]
+run = ["settings", "get"]
+expect_exit = 4
+expect_stderr = "unset"
+
+[[steps]]
+run = ["settings", "set", "light"]
+expect_exit = 0
+expect_preference = "light"
+
+[[steps]]
+run = ["settings", "get"]
+expect_exit = 0
+expect_stdout = "light"
+expect_preference = "light"
+compare = "text-with-optional-final-newline"

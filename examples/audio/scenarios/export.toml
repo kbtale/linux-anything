@@ -1,0 +1,23 @@
+id = "export"
+capability = "render"
+observers = ["process", "audio", "midi"]
+
+[[steps]]
+run = ["mix", "input.wav", "output.wav", "input.mid", "output.mid"]
+expect_exit = 0
+
+[steps.audio]
+input = "input.wav"
+output = "output.wav"
+sample_rate = 48000
+frames = 9600
+channels = 2
+max_delta = 0
+expect_gain_percent = 50
+reason = "The generated samples are even, so half gain is lossless in PCM16."
+
+[steps.midi]
+input = "input.mid"
+output = "output.mid"
+tolerance_us = 0
+reason = "A file round trip preserves exact event and note timing."

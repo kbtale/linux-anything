@@ -1,0 +1,75 @@
+[package]
+name = "linux-anything"
+version = "0.19.1"
+edition = "2024"
+description = "Analyze OS dependencies and verify native Linux migrations against recorded Windows and macOS behavior"
+license = "GPL-3.0-only"
+readme = "README.md"
+repository = "https://github.com/kbtale/linux-anything"
+homepage = "https://linux-anything.carlosblog.com"
+keywords = ["linux", "migration", "porting", "mcp", "verification"]
+categories = ["command-line-utilities", "development-tools"]
+include = ["src/**", "templates/**", "skills/**", "Cargo.toml", "Cargo.lock", "README.md", "LICENSE", "LICENSE-OUTPUT"]
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+
+[profile.dev.package.sha2]
+opt-level = 3
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+regex = "1"
+roxmltree = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
+tree-sitter = "0.25"
+tree-sitter-cpp = "0.23"
+tree-sitter-swift = "0.7"
+tempfile = "3"
+toml = "1"
+base64 = "0.22"
+sha2 = "0.10"
+plist = "1"
+httparse = "1"
+getrandom = "0.4"
+tree-sitter-c-sharp = "0.23"
+tree-sitter-javascript = "0.23"
+tree-sitter-typescript = "0.23"
+tree-sitter-python = "0.23"
+tree-sitter-rust = "0.24"
+tree-sitter-go = "0.23"
+tree-sitter-objc = "3"
+json5 = "1"
+glob = "0.3"
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+cpal = "0.18.2"
+
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_ProcessStatus", "Win32_Security", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_Storage_Xps"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libloading = "0.8.9"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+accessibility-sys = "0.2"
+core-foundation = "0.10"
+core-graphics = { version = "0.25", features = ["elcapitan"] }

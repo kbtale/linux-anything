@@ -1,0 +1,14 @@
+[tasks.configuration]
+files = ["src/config_adapter.c"]
+
+[tasks.ipc]
+files = ["src/ipc_adapter.c"]
+
+[tasks.networking]
+files = ["src/net_adapter.c"]
+
+[compat]
+runtime = "compat/win_runtime"
+
+[compat.components]
+wincompat = "compat/win_runtime/libwincompat.so"

@@ -1,0 +1,43 @@
+# linux-anything
+
+> Give your coding agent a Windows project. Map its OS dependencies, port it to native Linux, and prove behavioral parity against recorded Windows runs.
+
+## Install
+
+- npm: `npm install -g linux-anything`
+- Cargo binstall: `cargo binstall linux-anything`
+- Cargo source: `cargo install --locked linux-anything`
+
+## Agent setup
+
+Preview changes with `linux-anything setup --dry-run`. Run `linux-anything setup` to configure the read-only MCP server and workflow skill (plus shared `~/.agents/skills/linux-anything/SKILL.md`) for detected clients among Antigravity, Claude Code, T3 Code, Cursor, VS Code / Copilot, Zed, Windsurf, Codex, Cline, Roo Code, Kiro, Gemini CLI and OpenCode. Other agents can launch `linux-anything mcp` over stdio or use the CLI directly.
+
+- Project-scoped (`--workspace-root` pinned): `linux-anything setup --project`
+- Enable write/execution MCP tools: `linux-anything setup --allow-execution`
+- Check or remove: `linux-anything setup --status` / `linux-anything setup --remove`
+
+## Core workflow
+
+1. `linux-anything assess .`
+2. Define profiles and scenarios. Run `linux-anything scenario check`.
+3. On Windows run `linux-anything record --profile original --id windows`.
+4. Review the baseline, then run `linux-anything export windows --out windows.labundle`.
+5. Transfer the bundle to the Linux project and run `linux-anything import windows.labundle`.
+6. Port the application and build the native executable configured in the linux profile.
+7. `linux-anything replay --baseline windows --build linux --id candidate`
+8. `linux-anything diff --run candidate`
+9. `linux-anything gate --run candidate`
+
+For verification, exit code `0` means the tested scope passed, `1` means divergence, `2` means an error and `3` means incomplete or stale evidence. Fix mismatches, rebuild and replay with a fresh ID.
+
+## Docs
+
+- Repository: https://github.com/kbtale/linux-anything
+- CLI and MCP reference: https://github.com/kbtale/linux-anything/blob/main/docs/cli-and-mcp.md
+- Scenario configuration: https://github.com/kbtale/linux-anything/blob/main/docs/scenarios.md
+- Supported languages (32): https://github.com/kbtale/linux-anything/blob/main/docs/language-results.md
+- Frameworks and runtimes: https://github.com/kbtale/linux-anything/blob/main/docs/cli-and-mcp.md#frameworks-and-runtimes
+
+## License
+
+GPL-3.0-only for `linux-anything`. Generated adapters, recompiler output, scaffolds, and configs are 0BSD so ported applications are never affected by the GPL.

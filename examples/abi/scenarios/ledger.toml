@@ -1,0 +1,15 @@
+id = "ledger.total"
+capability = "abi"
+fixture = "fresh-profile"
+required = true
+observers = ["process"]
+
+[[steps]]
+run = ["ledger", "250", "4", "1"]
+expect_exit = 0
+expect_stdout = "1050"
+
+[[steps]]
+run = ["ledger", "250", "-1", "0"]
+expect_exit = 3
+expect_stderr = "invalid"

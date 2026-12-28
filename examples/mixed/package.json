@@ -1,0 +1,5 @@
+{
+  "name": "desktop-suite",
+  "private": true,
+  "workspaces": ["packages/*"]
+}

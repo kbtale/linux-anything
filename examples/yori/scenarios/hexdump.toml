@@ -1,0 +1,34 @@
+id = "hexdump"
+capability = "hexdump"
+observers = ["process", "filesystem"]
+
+[files]
+"Case File.txt" = "0123456789abcdefghij"
+"second.txt" = "Linux"
+"bytes.hex" = "41424344\n"
+
+[[steps]]
+run = ["hex", "-g1", "Case File.txt"]
+expect_exit = 0
+
+[[steps]]
+run = ["hex", "-g2", "-hc", "Case File.txt"]
+expect_exit = 0
+
+[[steps]]
+run = ["hex", "-g1", "-o", "3", "-l", "5", "Case File.txt"]
+expect_exit = 0
+
+[[steps]]
+run = ["hex", "-g1", "-ho", "-hc", "second.txt"]
+expect_exit = 0
+
+[[steps]]
+run = ["hex", "-g1", "-bin", "bytes.hex"]
+expect_exit = 0
+expect_stdout = "DCBA"
+
+[[steps]]
+run = ["hex", "-g1", "missing.txt"]
+expect_exit = 1
+expect_stderr = "File or directory not found: missing.txt\r\nhexdump: no matching files found\r\n"

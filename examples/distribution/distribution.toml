@@ -1,0 +1,10 @@
+baseline = "source"
+
+[package]
+runtime_branch = "24.08"
+name = "linecheck"
+version = "1.0.0"
+license = "LicenseRef-Local"
+
+[matrix.native]
+profile = "linux"

@@ -1,0 +1,29 @@
+id = "desktop.dialog"
+capability = "desktop"
+observers = ["process", "desktop"]
+files = { "notes.txt" = "Plan" }
+
+[[steps]]
+run = ["notes"]
+expect_exit = 0
+
+[[steps.actions]]
+action = "invoke"
+target = { role = "button", name = "Open", window = "Local Notes" }
+
+[[steps.actions]]
+action = "observe"
+target = { role = "window", name = "Open document" }
+
+[[steps.actions]]
+action = "invoke"
+target = { role = "button", name = "Open", window = "Open document" }
+
+[[steps.actions]]
+action = "observe"
+target = { role = "edit", name = "Document", window = "Local Notes" }
+expect_value = "Plan"
+
+[[steps.actions]]
+action = "close"
+target = { role = "window", name = "Local Notes" }

@@ -1,0 +1,49 @@
+id = "media.check"
+capability = "multimedia"
+observers = ["process", "multimedia"]
+
+[[steps]]
+run = ["media", "plugin", "plugin.wav"]
+expect_exit = 0
+
+[steps.multimedia.plugin]
+output = "plugin.wav"
+dry_input="dry.wav"
+plugin_path="plugin.path"
+max_peak_delta = 10
+max_rms_delta_e3 = 5
+reason = "Plugin DSP must stay active"
+
+[[steps]]
+run = ["media", "speech", "speech.wav"]
+expect_exit = 0
+
+[steps.multimedia.speech]
+output = "speech.wav"
+min_duration_ms = 200
+max_duration_ms = 2000
+min_rms_e3 = 50
+reason = "Speech utterance must be non-silent"
+
+[[steps]]
+run = ["media", "camera", "camera.laf"]
+expect_exit = 0
+
+[steps.multimedia.camera]
+output = "camera.laf"
+min_frames = 10
+min_changes = 10
+max_gap_us = 100000
+max_dropped_frames = 1
+reason = "Bounded camera frame cadence"
+
+[[steps]]
+run = ["media", "accel", "accel.laf"]
+expect_exit = 0
+
+[steps.multimedia.accel_video]
+output = "accel.laf"
+require_hw = false
+max_pixel_delta = 2
+max_dropped_frames = 0
+reason = "Compare raw decoded pixels against baseline"

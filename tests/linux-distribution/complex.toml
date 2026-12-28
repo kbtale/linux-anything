@@ -1,0 +1,60 @@
+[upstream]
+profile = "original"
+
+[upstream.sources.vendor]
+path = "vendor"
+kind = "release"
+capabilities = ["version"]
+
+[package]
+name = "linecheck"
+version = "1.0.0"
+license = "LicenseRef-Local"
+runtime_branch = "24.08"
+sandbox = true
+
+[package.dependencies]
+deb = ["libc6"]
+rpm = ["glibc"]
+pkgbuild = ["glibc"]
+
+[package.migration]
+initialize = ["init"]
+migrate = ["migrate"]
+export = ["export"]
+
+[[package.files]]
+source = "lib/linecheck/libcount.so"
+target = "lib/linecheck/libcount.so"
+role = "library"
+mode = "0755"
+
+[[package.files]]
+source = "lib/linecheck/plugins/format.so"
+target = "lib/linecheck/plugins/format.so"
+role = "plugin"
+mode = "0644"
+
+[[package.files]]
+source = "share/linecheck/version"
+target = "share/linecheck/version"
+role = "asset"
+mode = "0644"
+
+[[package.files]]
+source = "linecheck.service"
+target = "lib/systemd/user/linecheck.service"
+role = "service"
+mode = "0644"
+
+[[package.files]]
+source = "linecheck.desktop"
+target = "share/applications/linecheck.desktop"
+role = "desktop"
+mode = "0644"
+
+[[package.files]]
+source = "linecheck.svg"
+target = "share/icons/hicolor/scalable/apps/linecheck.svg"
+role = "icon"
+mode = "0644"

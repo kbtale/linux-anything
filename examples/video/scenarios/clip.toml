@@ -1,0 +1,21 @@
+id = "clip"
+capability = "transcode"
+observers = ["process", "video"]
+
+[[steps]]
+run = ["cut", "input.mkv", "seek.rgb", "output.mkv", "17"]
+expect_exit = 0
+
+[steps.video]
+input = "input.mkv"
+seek_output = "seek.rgb"
+output = "output.mkv"
+seek_frame = 17
+render = "mirror"
+codec = "ffv1"
+max_pixel_delta = 0
+max_sample_delta = 0
+max_pts_us = 1000
+max_offset_us = 2000
+max_drift_us = 1000
+reason = "Lossless RGB and PCM must match. Allow one Matroska tick for timestamp rounding and two ticks for independently rounded markers."

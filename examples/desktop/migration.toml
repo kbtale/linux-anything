@@ -1,0 +1,3 @@
+[tasks.desktop]
+files = ["Editor.cs", "Editor.m"]
+rules = ["win.window", "mac.window"]

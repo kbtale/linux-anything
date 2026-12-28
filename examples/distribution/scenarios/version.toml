@@ -1,0 +1,8 @@
+id = "version"
+capability = "version"
+observers = ["process"]
+
+[[steps]]
+run = ["linecheck", "version"]
+expect_exit = 0
+compare = "text-with-optional-final-newline"

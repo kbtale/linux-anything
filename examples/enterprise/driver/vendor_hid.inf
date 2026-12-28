@@ -1,0 +1,16 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=HIDClass
+ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider="LocalVendor"
+DriverVer=01/01/2026,1.2.3.4
+
+[Manufacturer]
+%VendorName%=Standard,NTamd64
+
+[Standard.NTamd64]
+%DeviceDesc%=HidInstall,USB\VID_1209&PID_0001
+
+[Strings]
+VendorName="LocalVendor"
+DeviceDesc="LocalVendor Sensor HID"

@@ -1,0 +1,22 @@
+id = "managed.notes"
+capability = "preferences"
+fixture = "fresh-profile"
+required = true
+observers = ["process", "preferences"]
+
+[[steps]]
+run = ["notes", "get"]
+expect_exit = 4
+expect_stderr = "unset"
+
+[[steps]]
+run = ["notes", "set", "slate"]
+expect_exit = 0
+expect_preference = "slate"
+
+[[steps]]
+run = ["notes", "get"]
+expect_exit = 0
+expect_stdout = "slate"
+expect_preference = "slate"
+compare = "text-with-optional-final-newline"

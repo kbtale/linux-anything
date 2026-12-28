@@ -1,0 +1,2 @@
+[tasks.hexdump]
+files = ["posix.c", "port.py", "engine.inc"]

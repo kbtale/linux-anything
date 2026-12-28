@@ -1,0 +1,12 @@
+[profiles.original]
+tool = "mix"
+program = "sox"
+audio_routes.first = { output = "la_first", input = "monitor" }
+audio_routes.second = { output = "la_second", input = "monitor" }
+
+[profiles.linux]
+tool = "mix"
+program = "python3"
+script = "/harness/monitor.py"
+audio_routes.first = { output = "la_first", input = "monitor" }
+audio_routes.second = { output = "la_second", input = "monitor" }

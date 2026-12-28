@@ -1,0 +1,23 @@
+id = "vault.errors"
+capability = "errors"
+fixture = "fresh-profile"
+required = true
+observers = ["process"]
+
+[files]
+"corrupt.db" = "KVV1 00000000\nbad=data\n"
+
+[[steps]]
+run = ["kvvault", "get", "absent.db", "k"]
+expect_exit = 2
+expect_stderr = "missing db\n"
+
+[[steps]]
+run = ["kvvault", "get", "corrupt.db", "bad"]
+expect_exit = 4
+expect_stderr = "corrupt db\n"
+
+[[steps]]
+run = ["kvvault", "unknown"]
+expect_exit = 1
+expect_stderr = "unknown command\n"

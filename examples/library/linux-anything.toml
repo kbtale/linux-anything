@@ -1,0 +1,11 @@
+[profiles.original]
+tool = "quote"
+program = "python"
+script = "driver.py"
+library = "reference.py"
+
+[profiles.linux]
+tool = "quote"
+program = "python"
+script = "caller.py"
+library = "pricing.native"

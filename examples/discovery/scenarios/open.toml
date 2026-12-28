@@ -1,0 +1,8 @@
+id = "open"
+capability = "startup"
+observers = ["process"]
+
+[[steps]]
+run = ["reader", "open"]
+expect_exit = 0
+compare = "text-with-optional-final-newline"

@@ -1,0 +1,19 @@
+id = "enterprise.workflow"
+capability = "enterprise"
+observers = ["process", "enterprise"]
+
+[[steps]]
+run = ["ent-app", "account.bin"]
+expect_exit = 0
+
+[steps.enterprise]
+output = "account.bin"
+expect_identity = "alice@corp.local"
+require_denial_verified = true
+require_proxy_used = true
+require_async_io = true
+require_restart_persisted = true
+require_suspend_resumed = true
+require_locale_invariant = true
+require_com_xpc_boundary = true
+reason = "Verify enterprise identity, credential denial, proxy routing, async IO, restart, suspend/resume, locale invariance and IPC boundary"

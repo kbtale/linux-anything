@@ -1,0 +1,14 @@
+[profiles.original]
+tool = "helper"
+program = "./helper-mac"
+
+[profiles.plist]
+tool = "helper"
+program = "python"
+script = "helper.py"
+args = ["--plist"]
+
+[profiles.linux]
+tool = "helper"
+program = "python"
+script = "helper.py"

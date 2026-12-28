@@ -1,0 +1,63 @@
+id = "desktop.document"
+capability = "desktop"
+observers = ["process", "desktop", "filesystem"]
+files = { "notes.txt" = "Plan" }
+
+[[steps]]
+run = ["notes"]
+expect_exit = 0
+
+[[steps.actions]]
+action = "key"
+target = { role = "window", name = "Local Notes" }
+key = "F2"
+
+[[steps.actions]]
+action = "observe"
+target = { role = "edit", name = "Document" }
+expect_value = "Plan"
+expect_enabled = true
+expect_read_only = false
+
+[[steps.actions]]
+action = "key"
+target = { role = "edit", name = "Document" }
+key = "End"
+
+[[steps.actions]]
+action = "type"
+target = { role = "edit", name = "Document" }
+text = " – café"
+
+[[steps.actions]]
+action = "observe"
+target = { role = "edit", name = "Document" }
+expect_value = "Plan – café"
+
+[[steps.actions]]
+action = "key"
+target = { role = "window", name = "Local Notes" }
+key = "F4"
+
+[[steps.actions]]
+action = "close"
+target = { role = "window", name = "Local Notes" }
+
+[[steps]]
+run = ["notes"]
+expect_exit = 0
+
+[[steps.actions]]
+action = "key"
+target = { role = "window", name = "Local Notes" }
+key = "F2"
+
+[[steps.actions]]
+action = "observe"
+target = { role = "edit", name = "Document" }
+expect_value = "Plan – café"
+expect_read_only = false
+
+[[steps.actions]]
+action = "close"
+target = { role = "window", name = "Local Notes" }

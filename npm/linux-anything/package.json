@@ -1,0 +1,36 @@
+{
+  "name": "linux-anything",
+  "version": "0.19.1",
+  "description": "Analyze OS dependencies and verify native Linux migrations against recorded Windows and macOS behavior",
+  "license": "GPL-3.0-only",
+  "homepage": "https://linux-anything.carlosblog.com",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kbtale/linux-anything.git"
+  },
+  "bin": {
+    "linux-anything": "./bin/linux-anything.js"
+  },
+  "files": [
+    "bin",
+    "README.md",
+    "LICENSE",
+    "LICENSE-OUTPUT"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "linux",
+    "migration",
+    "porting",
+    "mcp",
+    "verification",
+    "windows"
+  ],
+  "optionalDependencies": {
+    "@linux-anything/linux-x64-gnu": "0.19.1",
+    "@linux-anything/linux-arm64-gnu": "0.19.1",
+    "@linux-anything/win32-x64-msvc": "0.19.1"
+  }
+}

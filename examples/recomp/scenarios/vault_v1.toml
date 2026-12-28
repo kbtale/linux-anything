@@ -1,0 +1,54 @@
+id = "vault.lifecycle"
+capability = "storage"
+fixture = "fresh-profile"
+required = true
+observers = ["process", "filesystem"]
+
+[[steps]]
+run = ["kvvault", "init", "vault.db"]
+expect_exit = 0
+expect_stdout = "ok init\n"
+
+[[steps]]
+run = ["kvvault", "set", "vault.db", "mode", "prod"]
+expect_exit = 0
+expect_stdout = "ok set mode\n"
+
+[[steps]]
+run = ["kvvault", "set", "vault.db", "region", "us-east"]
+expect_exit = 0
+expect_stdout = "ok set region\n"
+
+[[steps]]
+run = ["kvvault", "get", "vault.db", "mode"]
+expect_exit = 0
+expect_stdout = "prod\n"
+
+[[steps]]
+run = ["kvvault", "list", "vault.db"]
+expect_exit = 0
+expect_stdout = "mode=prod\nregion=us-east\ntotal=2\n"
+
+[[steps]]
+run = ["kvvault", "checksum", "vault.db"]
+expect_exit = 0
+
+[[steps]]
+run = ["kvvault", "del", "vault.db", "region"]
+expect_exit = 0
+expect_stdout = "ok del region\n"
+
+[[steps]]
+run = ["kvvault", "get", "vault.db", "region"]
+expect_exit = 3
+expect_stderr = "missing key\n"
+
+[[steps]]
+run = ["kvvault", "cfg-set", "theme", "dark"]
+expect_exit = 0
+expect_stdout = "ok cfg-set theme\n"
+
+[[steps]]
+run = ["kvvault", "cfg-get", "theme"]
+expect_exit = 0
+expect_stdout = "dark\n"

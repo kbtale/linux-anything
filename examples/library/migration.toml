@@ -1,0 +1,3 @@
+[tasks.pricing]
+files = ["pricing.rs", "caller.py", "driver.py", "reference.py"]
+rules = ["abi.long"]

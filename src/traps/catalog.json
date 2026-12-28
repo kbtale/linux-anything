@@ -1,0 +1,550 @@
+[
+  {
+    "id": "01",
+    "name": "Record width",
+    "apis": [
+      "sizeof(long)"
+    ],
+    "applies": "Binary records contain long and UTF-16 units",
+    "runtime": "serialized bytes",
+    "broken": "12",
+    "correct": "6",
+    "remedy": "Use fixed widths and verify field offsets.",
+    "windows": "6",
+    "native_signal": "Packed long and wchar_t bytes"
+  },
+  {
+    "id": "02",
+    "name": "Symbol isolation",
+    "apis": [
+      "LoadLibraryW",
+      "GetProcAddress"
+    ],
+    "applies": "Two libraries export the same symbol",
+    "runtime": "second library return value",
+    "broken": "11",
+    "correct": "22",
+    "remedy": "Resolve against the intended handle and limit exports.",
+    "windows": "1",
+    "native_signal": "Separate CRT malloc export addresses"
+  },
+  {
+    "id": "03",
+    "name": "Loader lifetime",
+    "apis": [
+      "FreeLibrary",
+      "LoadLibraryExW"
+    ],
+    "applies": "Plugin owns resources past initialization",
+    "runtime": "open plugin descriptors after unload",
+    "broken": "1",
+    "correct": "0",
+    "remedy": "Stop work and close resources before unloading.",
+    "windows": "1",
+    "native_signal": "Second module reference remains usable"
+  },
+  {
+    "id": "04",
+    "name": "Page decommit",
+    "apis": [
+      "VirtualFree",
+      "VirtualAlloc"
+    ],
+    "applies": "Released pages are recommitted",
+    "runtime": "byte after recommit",
+    "broken": "73",
+    "correct": "0",
+    "remedy": "Discard private pages before reuse. Protection changes alone retain data.",
+    "windows": "0",
+    "native_signal": "Byte after native decommit and recommit"
+  },
+  {
+    "id": "05",
+    "name": "Thread suspension",
+    "apis": [
+      "SuspendThread",
+      "TerminateThread"
+    ],
+    "applies": "Cancellation interrupts an owner of shared state",
+    "runtime": "resource cleanup count",
+    "broken": "0",
+    "correct": "1",
+    "remedy": "Cancel cooperatively and join after cleanup.",
+    "windows": "1",
+    "native_signal": "Stopped worker cleanup count"
+  },
+  {
+    "id": "06",
+    "name": "Multiple waits",
+    "apis": [
+      "WaitForMultipleObjects"
+    ],
+    "applies": "Notifications race cancellation",
+    "runtime": "wait outcome",
+    "broken": "premature",
+    "correct": "cancelled",
+    "remedy": "Recheck the predicate after every wake and include cancellation in the wait set.",
+    "windows": "1",
+    "native_signal": "Index of signaled cancellation event"
+  },
+  {
+    "id": "07",
+    "name": "Binary streams",
+    "apis": [
+      "_setmode",
+      "_wfopen"
+    ],
+    "applies": "Data contains CRLF and Ctrl-Z",
+    "runtime": "bytes consumed",
+    "broken": "2",
+    "correct": "5",
+    "remedy": "Select binary mode for opaque bytes.",
+    "windows": "2 5",
+    "native_signal": "CRT text and binary byte counts"
+  },
+  {
+    "id": "08",
+    "name": "Argument boundaries",
+    "apis": [
+      "CommandLineToArgvW",
+      "GetCommandLineW"
+    ],
+    "applies": "Arguments contain spaces and empty strings",
+    "runtime": "child received original vector",
+    "broken": "0",
+    "correct": "1",
+    "remedy": "Pass an argument vector without joining or shell expansion.",
+    "windows": "1",
+    "native_signal": "Exact Unicode argument round trip"
+  },
+  {
+    "id": "09",
+    "name": "Floating point",
+    "apis": [
+      "_controlfp",
+      "_controlfp_s"
+    ],
+    "applies": "A worker inherits a nondefault rounding mode",
+    "runtime": "rounded 1.75",
+    "broken": "1",
+    "correct": "2",
+    "remedy": "Set the worker rounding mode and test at rounding boundaries.",
+    "windows": "256",
+    "native_signal": "Rounding control word bits"
+  },
+  {
+    "id": "10",
+    "name": "Concurrent sharing",
+    "apis": [
+      "CreateFileW",
+      "CreateFileA"
+    ],
+    "applies": "A second writer opens during an exclusive lease",
+    "runtime": "second writer before and after close",
+    "broken": "11",
+    "correct": "01",
+    "remedy": "Use a shared lock protocol across writers and test retry after release.",
+    "windows": "32 1",
+    "native_signal": "Sharing error and later successful open"
+  },
+  {
+    "id": "11",
+    "name": "Path identity",
+    "apis": [
+      "FindFirstFileW",
+      "GetFullPathNameW"
+    ],
+    "applies": "Case variants and reserved device names enter storage",
+    "runtime": "resolved existing file and rejected reserved name",
+    "broken": "00",
+    "correct": "11",
+    "remedy": "Resolve against the original namespace and reject ambiguous or reserved names.",
+    "windows": "1",
+    "native_signal": "Case variant resolves to original"
+  },
+  {
+    "id": "12",
+    "name": "Crash durability",
+    "apis": [
+      "ReplaceFileW",
+      "MoveFileExW",
+      "FlushFileBuffers"
+    ],
+    "applies": "A process dies immediately after publishing a replacement",
+    "runtime": "file sync, rename, directory sync, recovered content",
+    "broken": "file rename new",
+    "correct": "file rename directory new",
+    "remedy": "Sync the temporary file, rename on the same filesystem and sync its parent.",
+    "windows": "new old",
+    "native_signal": "Replacement and backup contents"
+  },
+  {
+    "id": "13",
+    "name": "Descriptor inheritance",
+    "apis": [
+      "SetHandleInformation",
+      "CreateProcessW"
+    ],
+    "applies": "A child execs with private descriptors open",
+    "runtime": "pipe descriptor survived exec",
+    "broken": "1",
+    "correct": "0",
+    "remedy": "Open with close-on-exec and pass only required handles.",
+    "windows": "0",
+    "native_signal": "Handle inheritability"
+  },
+  {
+    "id": "14",
+    "name": "Broken pipe",
+    "apis": [
+      "WriteFile",
+      "WSASend"
+    ],
+    "applies": "The reader exits before a write",
+    "runtime": "writer termination",
+    "broken": "SIGPIPE",
+    "correct": "EPIPE",
+    "remedy": "Handle broken pipes explicitly and check write errors.",
+    "windows": "232",
+    "native_signal": "Anonymous pipe write error after reader exits"
+  },
+  {
+    "id": "15",
+    "name": "Interrupted I/O",
+    "apis": [
+      "ReadFile",
+      "WSARecv"
+    ],
+    "applies": "A signal arrives during blocking I/O",
+    "runtime": "read outcome",
+    "broken": "EINTR",
+    "correct": "data",
+    "remedy": "Retry interrupted operations without losing partial progress.",
+    "windows": "0",
+    "native_signal": "Alertable timer wait result"
+  },
+  {
+    "id": "16",
+    "name": "Readiness versus completion",
+    "apis": [
+      "CreateIoCompletionPort",
+      "GetQueuedCompletionStatus"
+    ],
+    "applies": "One logical message spans multiple reads",
+    "runtime": "bytes assembled",
+    "broken": "2",
+    "correct": "4",
+    "remedy": "Keep per-operation state until the full message arrives.",
+    "windows": "4 87",
+    "native_signal": "Queued byte count and completion key"
+  },
+  {
+    "id": "17",
+    "name": "Dual-stack binding",
+    "apis": [
+      "WSASocketW",
+      "setsockopt"
+    ],
+    "applies": "An IPv6 listener must exclude IPv4",
+    "runtime": "kernel IPv6-only setting",
+    "broken": "0",
+    "correct": "1",
+    "remedy": "Set the intended address family policy explicitly before binding.",
+    "windows": "1",
+    "native_signal": "Default IPv6-only setting"
+  },
+  {
+    "id": "18",
+    "name": "Error lifetime",
+    "apis": [
+      "GetLastError",
+      "WSAGetLastError"
+    ],
+    "applies": "Cleanup can replace the original error",
+    "runtime": "reported error",
+    "broken": "EBADF",
+    "correct": "ENOENT",
+    "remedy": "Capture the failing call's error before cleanup.",
+    "windows": "2 3",
+    "native_signal": "File and path errors before and after cleanup"
+  },
+  {
+    "id": "19",
+    "name": "Process reaping",
+    "apis": [
+      "CreateProcessW",
+      "WaitForSingleObject"
+    ],
+    "applies": "Workers exit asynchronously",
+    "runtime": "waitable children left",
+    "broken": "4",
+    "correct": "0",
+    "remedy": "Wait for each child and collect its exit status.",
+    "windows": "0",
+    "native_signal": "Uncollected failures after four child waits"
+  },
+  {
+    "id": "20",
+    "name": "Desktop isolation",
+    "apis": [
+      "SetCursorPos",
+      "SendInput"
+    ],
+    "applies": "A global interaction must work under Wayland",
+    "runtime": "available interaction route",
+    "broken": "unavailable",
+    "correct": "surface",
+    "remedy": "Keep interaction on application-owned surfaces or request real portal consent.",
+    "windows": "global",
+    "native_signal": "Desktop cursor coordinates accessible"
+  },
+  {
+    "id": "21",
+    "name": "UI reentrancy",
+    "apis": [
+      "SendMessageW",
+      "SendMessageTimeoutW"
+    ],
+    "applies": "An owner callback observes an unfinished transition",
+    "runtime": "state observed during dispatch",
+    "broken": "updating",
+    "correct": "committed",
+    "remedy": "Defer notifications until state is committed on the owner thread.",
+    "windows": "1 5",
+    "native_signal": "Hidden window owner match and synchronous message length"
+  },
+  {
+    "id": "22",
+    "name": "Graphics orientation",
+    "apis": [
+      "D3D11CreateDevice",
+      "D3D12CreateDevice"
+    ],
+    "applies": "Image coordinate origins differ",
+    "runtime": "first and last texel after synchronized GPU transfer",
+    "broken": "21",
+    "correct": "12",
+    "remedy": "Convert coordinates once and synchronize transfer writes before host reads.",
+    "windows": "1",
+    "native_signal": "Software Direct3D device exposes a usable feature level"
+  },
+  {
+    "id": "23",
+    "name": "Font fallback",
+    "apis": [
+      "CreateFontW",
+      "DWriteCreateFactory"
+    ],
+    "applies": "A requested glyph is missing from the primary face",
+    "runtime": "glyph rendered with positive advance",
+    "broken": "0",
+    "correct": "1",
+    "remedy": "Resolve a fallback face and measure the actual glyph.",
+    "windows": "1",
+    "native_signal": "GDI measures a nonempty text extent"
+  },
+  {
+    "id": "24",
+    "name": "Audio quantum",
+    "apis": [
+      "IAudioClient",
+      "GetMixFormat",
+      "waveOutOpen"
+    ],
+    "applies": "The processing quantum changes while streaming",
+    "runtime": "frames consumed across two quanta",
+    "broken": "128",
+    "correct": "192",
+    "remedy": "Size each transfer from the current buffer and handle scheduling limits.",
+    "windows": "192",
+    "native_signal": "Frames read from two PCM blocks"
+  },
+  {
+    "id": "25",
+    "name": "Numeric locale",
+    "apis": [
+      "setlocale",
+      "_wsetlocale"
+    ],
+    "applies": "Persisted decimals cross locale boundaries",
+    "runtime": "serialized decimal",
+    "broken": "1,50",
+    "correct": "1.50",
+    "remedy": "Use a locale-independent format for storage.",
+    "windows": "1,50",
+    "native_signal": "Decimal separator in German locale"
+  },
+  {
+    "id": "26",
+    "name": "Clock epoch",
+    "apis": [
+      "GetSystemTimeAsFileTime",
+      "QueryPerformanceCounter"
+    ],
+    "applies": "A Windows timestamp crosses the Unix epoch",
+    "runtime": "UTC instant represented by FILETIME",
+    "broken": "2339-01-01T00:00:01+00:00",
+    "correct": "1970-01-01T00:00:01+00:00",
+    "remedy": "Convert epoch and units once. Use monotonic clocks for intervals.",
+    "windows": "116444736010000000",
+    "native_signal": "FILETIME ticks for one second after Unix epoch"
+  },
+  {
+    "id": "27",
+    "name": "Writable state",
+    "apis": [
+      "GetModuleFileNameW",
+      "GetModuleFileNameA"
+    ],
+    "applies": "Installation directory is read-only",
+    "runtime": "state persisted outside installation",
+    "broken": "0",
+    "correct": "1",
+    "remedy": "Use an application-specific writable state directory without elevation.",
+    "windows": "1",
+    "native_signal": "Executable directory differs from working directory"
+  },
+  {
+    "id": "28",
+    "name": "Symbol versions",
+    "apis": [
+      "GetProcAddress",
+      "LoadLibraryA"
+    ],
+    "applies": "The deployed library exports an older ABI",
+    "runtime": "loader result",
+    "broken": "version-missing",
+    "correct": "loaded",
+    "remedy": "Build against the minimum supported symbol versions and verify providers.",
+    "windows": "1",
+    "native_signal": "Present and missing export distinguished"
+  },
+  {
+    "id": "29",
+    "name": "Thread state and unwind",
+    "apis": [
+      "TlsGetValue",
+      "TlsSetValue",
+      "RtlCaptureContext"
+    ],
+    "applies": "A foreign callback runs on another thread and raises an exception",
+    "runtime": "isolated thread state and cleanup count",
+    "broken": "01",
+    "correct": "11",
+    "remedy": "Use native thread-local storage and catch exceptions at the ABI boundary.",
+    "windows": "1",
+    "native_signal": "TLS values isolated across threads"
+  },
+  {
+    "id": "30",
+    "name": "Fabricated success",
+    "apis": [
+      "CreateEventW",
+      "SetEvent",
+      "CreateFileW"
+    ],
+    "applies": "An adapter reports success without creating its resource",
+    "runtime": "reported success and independently observed effect",
+    "broken": "10",
+    "correct": "11",
+    "remedy": "Verify the actual resource from a second observer and propagate unsupported operations.",
+    "windows": "258 0",
+    "native_signal": "Event wait results before and after signaling"
+  },
+  {
+    "id": "MAC-01",
+    "name": "Preferences",
+    "apis": [
+      "UserDefaults",
+      "NSUserDefaults"
+    ],
+    "applies": "Application domain is isolated by suite",
+    "runtime": "Read back a preference through another suite instance",
+    "remedy": "Use the same explicit suite after restart.",
+    "correct": "verified"
+  },
+  {
+    "id": "MAC-02",
+    "name": "XPC",
+    "apis": [
+      "NSXPCListener",
+      "NSXPCConnection"
+    ],
+    "applies": "IPC uses a listener endpoint",
+    "runtime": "Reply crosses a local XPC connection",
+    "remedy": "Preserve endpoint identity and reply semantics.",
+    "correct": "verified"
+  },
+  {
+    "id": "MAC-03",
+    "name": "Metadata",
+    "apis": [
+      "NSFileExtendedAttributes",
+      "NSFileResourceForkSize"
+    ],
+    "applies": "A file has extended attributes",
+    "runtime": "Attribute survives an explicit copy",
+    "remedy": "Check attribute support and preserve required metadata.",
+    "correct": "verified"
+  },
+  {
+    "id": "MAC-04",
+    "name": "Continuous time",
+    "apis": [
+      "mach_continuous_time",
+      "mach_absolute_time"
+    ],
+    "applies": "Clock ticks need conversion",
+    "runtime": "Monotonic elapsed interval in nanoseconds",
+    "remedy": "Apply the timebase and distinguish sleep behavior.",
+    "correct": "verified"
+  },
+  {
+    "id": "MAC-05",
+    "name": "AppKit",
+    "apis": [
+      "NSWindow",
+      "NSApplication"
+    ],
+    "applies": "Window work requires the main thread",
+    "runtime": "A titled window updates on its owner thread",
+    "remedy": "Dispatch UI work onto the main event loop.",
+    "correct": "verified"
+  },
+  {
+    "id": "MAC-06",
+    "name": "Keychain",
+    "apis": [
+      "SecItemAdd",
+      "SecItemCopyMatching"
+    ],
+    "applies": "Credentials persist outside preferences",
+    "runtime": "A temporary keychain item is retrievable then deleted",
+    "remedy": "Use a native secret service and handle denied access.",
+    "correct": "verified"
+  },
+  {
+    "id": "MAC-07",
+    "name": "Media",
+    "apis": [
+      "AVAudioEngine",
+      "AVAudioPCMBuffer"
+    ],
+    "applies": "PCM buffers use a declared format",
+    "runtime": "Stereo samples remain independent",
+    "remedy": "Preserve layout and channel mapping.",
+    "correct": "verified"
+  },
+  {
+    "id": "MAC-08",
+    "name": "MIDI",
+    "apis": [
+      "MIDIClientCreate",
+      "MIDIPacketListInit"
+    ],
+    "applies": "Timestamped MIDI events share a packet list",
+    "runtime": "Note-on and note-off packets survive traversal",
+    "remedy": "Preserve timestamps and release events.",
+    "correct": "verified"
+  }
+]

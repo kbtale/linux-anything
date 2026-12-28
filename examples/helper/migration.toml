@@ -1,0 +1,3 @@
+[tasks.preferences]
+files = ["Helper.swift", "helper.py"]
+rules = ["mac.defaults"]

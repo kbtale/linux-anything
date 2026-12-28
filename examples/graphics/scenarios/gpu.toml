@@ -1,0 +1,45 @@
+id = "gpu.pipeline"
+capability = "graphics"
+observers = ["process", "graphics"]
+
+[[steps]]
+run = ["gpu-host", "render", "frame.rgba"]
+expect_exit = 0
+
+[steps.graphics.render]
+output = "frame.rgba"
+width = 64
+height = 64
+color_space = "srgb"
+max_pixel_delta = 1
+max_mean_delta = 1
+expect_top_rgba = [80, 128, 224, 255]
+expect_bottom_rgba = [224, 128, 48, 255]
+reason = "Allow 1 LSB rounding difference between D3D11 and Vulkan UNORM conversion"
+
+[[steps]]
+run = ["gpu-host", "compute", "compute.bin"]
+expect_exit = 0
+
+[steps.graphics.compute]
+output = "compute.bin"
+count = 64
+max_abs_e6 = 10
+expect_first_e6 = 1000000
+expect_last_e6 = 40375000
+reason = "Allow 1e-5 floating-point difference between D3D11 HLSL and Vulkan SPIR-V"
+
+[[steps]]
+run = ["gpu-host", "typography", "typo.json"]
+expect_exit = 0
+
+[steps.graphics.typography]
+output = "typo.json"
+bitmap_output = "text.gray"
+width = 128
+height = 20
+expected_font = "DejaVu Sans"
+max_pixel_delta = 48
+max_advance_delta = 2
+allow_fallback = false
+reason = "Compare DirectWrite and FreeType at 16x supersampling with the same verified font"

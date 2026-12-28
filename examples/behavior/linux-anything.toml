@@ -1,0 +1,24 @@
+[profiles.original]
+tool = "settings"
+program = "python"
+script = "settings.py"
+preference = "native"
+
+[profiles.plist]
+tool = "settings"
+program = "python"
+script = "settings.py"
+preference = "plist"
+
+[profiles.linux]
+tool = "settings"
+program = "python"
+script = "settings.py"
+preference = "text"
+
+[profiles.broken]
+tool = "settings"
+program = "python"
+script = "settings.py"
+args = ["--forget"]
+preference = "text"

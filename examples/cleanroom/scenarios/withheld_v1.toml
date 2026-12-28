@@ -1,0 +1,49 @@
+id = "ledger.withheld_v1"
+capability = "withheld"
+fixture = "fresh-profile"
+required = true
+observers = ["process", "filesystem"]
+
+[files]
+"broken.tsv" = "LEDGER-V1\nbadline_without_tabs\n"
+
+[[steps]]
+run = ["ledgerbook", "init", "edge.tsv"]
+expect_exit = 0
+
+[[steps]]
+run = ["ledgerbook", "add", "edge.tsv", "beta", "500", "first"]
+expect_exit = 0
+
+[[steps]]
+run = ["ledgerbook", "add", "edge.tsv", "alpha", "500", "tie"]
+expect_exit = 0
+
+[[steps]]
+run = ["ledgerbook", "add", "edge.tsv", "alpha", "-200", "credit"]
+expect_exit = 0
+
+[[steps]]
+run = ["ledgerbook", "query", "edge.tsv", "alpha"]
+expect_exit = 0
+expect_stdout = "alpha\t500\ttie\nalpha\t-200\tcredit\nsubtotal=300\n"
+
+[[steps]]
+run = ["ledgerbook", "balance", "edge.tsv"]
+expect_exit = 0
+expect_stdout = "800\n"
+
+[[steps]]
+run = ["ledgerbook", "add", "edge.tsv", "bad", "12.5", "float"]
+expect_exit = 2
+expect_stderr = "invalid amount\n"
+
+[[steps]]
+run = ["ledgerbook", "balance", "absent.tsv"]
+expect_exit = 3
+expect_stderr = "missing ledger\n"
+
+[[steps]]
+run = ["ledgerbook", "balance", "broken.tsv"]
+expect_exit = 4
+expect_stderr = "corrupt ledger\n"

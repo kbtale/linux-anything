@@ -1,0 +1,15 @@
+id = "media.plugin"
+capability = "audio-plugins"
+observers = ["process", "multimedia"]
+
+[[steps]]
+run = ["plugin-host", "wet.wav"]
+expect_exit = 0
+
+[steps.multimedia.plugin]
+output = "wet.wav"
+dry_input = "dry.wav"
+plugin_path = "plugin.path"
+max_peak_delta = 4
+max_rms_delta_e3 = 2
+reason = "Allow minor floating-point rounding in DSP plugin output"

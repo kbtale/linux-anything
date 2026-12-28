@@ -1,0 +1,15 @@
+id = "config.persist"
+capability = "configuration"
+observers = ["process", "preferences"]
+
+[[steps]]
+run = ["workstation", "config", "set", "midnight"]
+expect_exit = 0
+expect_preference = "midnight"
+
+[[steps]]
+run = ["workstation", "config", "get"]
+expect_exit = 0
+expect_stdout = "midnight"
+expect_preference = "midnight"
+compare = "text-with-optional-final-newline"

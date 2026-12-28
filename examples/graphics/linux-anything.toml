@@ -1,0 +1,23 @@
+[profiles.original]
+tool = "gpu-host"
+program = "dist/win_gpu.exe"
+track = ["dist/DejaVuSans.ttf"]
+
+[profiles.linux]
+tool = "gpu-host"
+program = "dist/linux_gpu"
+
+[profiles.bad-shader]
+tool = "gpu-host"
+program = "dist/linux_gpu"
+args = ["--bad-shader"]
+
+[profiles.bad-compute]
+tool = "gpu-host"
+program = "dist/linux_gpu"
+args = ["--bad-compute"]
+
+[profiles.bad-font]
+tool = "gpu-host"
+program = "dist/linux_gpu"
+args = ["--bad-font"]

@@ -1,0 +1,27 @@
+[profiles.original]
+tool = "linecheck"
+program = "python"
+script = "reference.py"
+args = ["1"]
+
+[profiles.updated]
+tool = "linecheck"
+program = "python"
+script = "reference.py"
+args = ["2"]
+
+[profiles.portable]
+tool = "linecheck"
+program = "python"
+script = "reference.py"
+args = ["1"]
+
+[profiles.regression]
+tool = "linecheck"
+program = "python"
+script = "reference.py"
+args = ["broken"]
+
+[profiles.linux]
+tool = "linecheck"
+program = "./linecheck"

@@ -1,0 +1,8 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="NotesApp.MainWindow"
+        Title="Notes">
+  <StackPanel>
+    <Button x:Name="SaveButton" Click="OnSaveClick" Content="Save" />
+  </StackPanel>
+</Window>

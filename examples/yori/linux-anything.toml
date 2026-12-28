@@ -1,0 +1,11 @@
+[profiles.original]
+tool = "hex"
+program = "./hexdump.exe"
+
+[profiles.broken]
+tool = "hex"
+program = "./broken"
+
+[profiles.linux]
+tool = "hex"
+program = "./yori-hex"

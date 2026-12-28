@@ -1,0 +1,29 @@
+[profiles.original]
+tool = "bundle"
+program = "node"
+script = "run_bundle.js"
+preference = "native"
+
+[profiles.linux]
+tool = "bundle"
+program = "node"
+script = "migrated/main.js"
+preference = "text"
+
+[profiles.broken]
+tool = "bundle"
+program = "node"
+script = "broken/main.js"
+preference = "text"
+
+[profiles.linux-py]
+tool = "bundle"
+program = "python"
+script = "migrated/main.py"
+preference = "text"
+
+[profiles.broken-py]
+tool = "bundle"
+program = "python"
+script = "broken/main.py"
+preference = "text"

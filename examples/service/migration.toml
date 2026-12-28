@@ -1,0 +1,3 @@
+[tasks.service]
+files = ["service.py"]
+rules = ["win.registry", "mac.defaults", "win.sockets"]

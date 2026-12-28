@@ -1,0 +1,28 @@
+id = "vault.v2"
+capability = "storage"
+fixture = "fresh-profile"
+required = true
+observers = ["process", "filesystem"]
+
+[[steps]]
+run = ["kvvault", "init", "vault.db"]
+expect_exit = 0
+expect_stdout = "ok init\n"
+
+[[steps]]
+run = ["kvvault", "set", "vault.db", "mode", "prod"]
+expect_exit = 0
+
+[[steps]]
+run = ["kvvault", "set", "vault.db", "tier", "core"]
+expect_exit = 0
+
+[[steps]]
+run = ["kvvault", "list", "vault.db"]
+expect_exit = 0
+expect_stdout = "v2:2\nmode=prod\ntier=core\n"
+
+[[steps]]
+run = ["kvvault", "count", "vault.db"]
+expect_exit = 0
+expect_stdout = "2\n"

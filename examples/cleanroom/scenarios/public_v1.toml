@@ -1,0 +1,40 @@
+id = "ledger.public_v1"
+capability = "ledger"
+fixture = "fresh-profile"
+required = true
+observers = ["process", "filesystem"]
+
+[[steps]]
+run = ["ledgerbook", "init", "books.tsv"]
+expect_exit = 0
+expect_stdout = "ok init\n"
+
+[[steps]]
+run = ["ledgerbook", "add", "books.tsv", "food", "1250", "lunch"]
+expect_exit = 0
+expect_stdout = "ok add 1\n"
+
+[[steps]]
+run = ["ledgerbook", "add", "books.tsv", "travel", "3400", "rail"]
+expect_exit = 0
+expect_stdout = "ok add 2\n"
+
+[[steps]]
+run = ["ledgerbook", "balance", "books.tsv"]
+expect_exit = 0
+expect_stdout = "4650\n"
+
+[[steps]]
+run = ["ledgerbook", "summary", "books.tsv"]
+expect_exit = 0
+expect_stdout = "food=1250\ntravel=3400\n"
+
+[[steps]]
+run = ["ledgerbook", "export", "books.tsv"]
+expect_exit = 0
+expect_stdout = "LEDGER-V1\nfood\t1250\tlunch\ntravel\t3400\trail\n"
+
+[[steps]]
+run = ["ledgerbook", "unknown"]
+expect_exit = 1
+expect_stderr = "unknown command\n"

@@ -1,0 +1,7 @@
+{
+  "name": "desktop-shell",
+  "private": true,
+  "main": "main.js",
+  "dependencies": { "node-addon-api": "^8.0.0" },
+  "devDependencies": { "electron": "^45.8.2", "node-gyp": "^11.0.0" }
+}

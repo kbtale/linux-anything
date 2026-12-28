@@ -1,0 +1,9 @@
+id = "ipc.roundtrip"
+capability = "ipc"
+observers = ["process"]
+
+[[steps]]
+run = ["workstation", "ipc", "ping", "strangle-check"]
+expect_exit = 0
+expect_stdout = "ipc:strangle-check"
+compare = "text-with-optional-final-newline"

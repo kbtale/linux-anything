@@ -1,0 +1,16 @@
+[profiles.original]
+tool = "notes"
+program = "dist/NotesApp.exe"
+preference = "native"
+
+[profiles.linux]
+tool = "notes"
+program = "python"
+script = "migrated/notes.py"
+preference = "text"
+
+[profiles.broken]
+tool = "notes"
+program = "python"
+script = "broken/notes.py"
+preference = "text"

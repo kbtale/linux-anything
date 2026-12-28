@@ -1,0 +1,47 @@
+[profiles.original]
+tool = "reader"
+program = "python"
+script = "reader.py"
+track = ["settings.ini", "extension.py"]
+args = ["complete"]
+observation = { backend = "python", seed = 7, epoch = 1234567890, locale = "C" }
+
+[profiles.linux]
+tool = "reader"
+program = "python"
+script = "reader.py"
+track = ["settings.ini", "extension.py"]
+args = ["complete"]
+observation = { backend = "python", seed = 7, epoch = 1234567890, locale = "C" }
+
+[profiles.no-setting]
+tool = "reader"
+program = "python"
+script = "reader.py"
+track = ["settings.ini", "extension.py"]
+args = ["no-setting"]
+observation = { backend = "python", seed = 7, epoch = 1234567890, locale = "C" }
+
+[profiles.no-plugin]
+tool = "reader"
+program = "python"
+script = "reader.py"
+track = ["settings.ini", "extension.py"]
+args = ["no-plugin"]
+observation = { backend = "python", seed = 7, epoch = 1234567890, locale = "C" }
+
+[profiles.no-child]
+tool = "reader"
+program = "python"
+script = "reader.py"
+track = ["settings.ini", "extension.py"]
+args = ["no-child"]
+observation = { backend = "python", seed = 7, epoch = 1234567890, locale = "C" }
+
+[profiles.interrupted]
+tool = "reader"
+program = "python"
+script = "reader.py"
+track = ["settings.ini", "extension.py"]
+args = ["interrupted"]
+observation = { backend = "python", seed = 7, epoch = 1234567890, locale = "C" }

@@ -1,0 +1,89 @@
+[profiles.original]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["original"]
+
+[profiles.linux]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["linux"]
+
+[profiles.swap]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["swap"]
+
+[profiles.gap]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["gap"]
+
+[profiles.drop]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["drop"]
+
+[profiles.rate]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["rate"]
+
+[profiles.lost]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["lost"]
+
+[profiles.duplicate]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["duplicate"]
+
+[profiles.late]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["late"]
+
+[profiles.order]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["order"]
+
+[profiles.corrupt]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["corrupt"]
+
+[profiles.absent]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["absent"]
+
+[profiles.shift]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["shift"]
+
+[profiles.jitter]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["jitter"]
+
+[profiles.impulse]
+tool = "mix"
+program = "python"
+script = "mix.py"
+args = ["impulse"]

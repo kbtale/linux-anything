@@ -1,0 +1,24 @@
+[profiles.original]
+tool = "theme-service"
+program = "python"
+script = "service.py"
+preference = "native"
+
+[profiles.plist]
+tool = "theme-service"
+program = "python"
+script = "service.py"
+preference = "plist"
+
+[profiles.linux]
+tool = "theme-service"
+program = "python"
+script = "service.py"
+preference = "text"
+
+[profiles.broken]
+tool = "theme-service"
+program = "python"
+script = "service.py"
+preference = "text"
+args = ["--forget"]

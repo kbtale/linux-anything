@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 583" width="960" height="583" role="img" aria-labelledby="title desc">
+<title id="title">Windows to native Linux</title>
+<desc id="desc">Assess dependencies, record scenarios on Windows and export the baseline. Transfer windows.labundle to Linux, import it, port and build the app, replay and compare. If the gate reports a mismatch, fix the port, rebuild and replay. Exit 0 means the tested scope passed.</desc>
+<style>text{font-family:Arial,Helvetica,sans-serif;text-anchor:middle}.serif{font-family:"Times New Roman",serif;letter-spacing:-.05em}.mono{font-family:Consolas,"Liberation Mono",monospace}
+.short{display:none}
+@media(max-width:540px){.short{display:inline}.long{display:none}.mono{font-size:39px}text[font-size="22"],text[font-size="21"],text[font-size="23"]{font-size:30px}}</style>
+<rect x="0" y="0" width="960" height="207" rx="23" fill="#0b2545"/>
+<rect x="0" y="219" width="960" height="364" rx="23" fill="#f3f2e9"/>
+<text x="132" y="66" class="serif" font-size="53" fill="#fdfdf9" >Windows</text>
+<path d="M522 14h.01M531 14h.01M540 14h.01M549 14h.01M558 14h.01M567 14h.01M576 14h.01M585 14h.01M594 14h.01M603 14h.01M612 14h.01M711 14h.01M720 14h.01M729 14h.01M738 14h.01M747 14h.01M756 14h.01M918 14h.01M927 14h.01M522 23h.01M531 23h.01M540 23h.01M549 23h.01M558 23h.01M567 23h.01M576 23h.01M585 23h.01M594 23h.01M603 23h.01M612 23h.01M621 23h.01M630 23h.01M639 23h.01M648 23h.01M657 23h.01M666 23h.01M918 23h.01M531 32h.01M540 32h.01M549 32h.01M558 32h.01M567 32h.01M576 32h.01M585 32h.01M666 32h.01M675 32h.01M684 32h.01M918 32h.01M927 32h.01M936 32h.01M540 41h.01M549 41h.01M558 41h.01M567 41h.01M576 41h.01M675 41h.01M684 41h.01M675 50h.01M684 50h.01M801 50h.01M810 50h.01M855 50h.01M864 50h.01M873 50h.01M675 59h.01M684 59h.01M792 59h.01M801 59h.01M873 59h.01M675 68h.01M684 68h.01M693 68h.01M792 68h.01M882 68h.01" stroke="#e2f646" stroke-width="1.55" stroke-linecap="round"/>
+<path d="M621 14h.01M630 14h.01M639 14h.01M648 14h.01M657 14h.01M666 14h.01M675 14h.01M684 14h.01M693 14h.01M702 14h.01M765 14h.01M774 14h.01M909 14h.01M675 23h.01M684 23h.01M693 23h.01M702 23h.01M711 23h.01M720 23h.01M729 23h.01M738 23h.01M747 23h.01M756 23h.01M765 23h.01M774 23h.01M900 23h.01M909 23h.01M693 32h.01M702 32h.01M711 32h.01M900 32h.01M909 32h.01M693 41h.01M702 41h.01M783 41h.01M792 41h.01M801 41h.01M810 41h.01M819 41h.01M828 41h.01M837 41h.01M846 41h.01M855 41h.01M864 41h.01M873 41h.01M900 41h.01M909 41h.01M918 41h.01M927 41h.01M936 41h.01M693 50h.01M702 50h.01M783 50h.01M792 50h.01M882 50h.01M891 50h.01M693 59h.01M702 59h.01M783 59h.01M882 59h.01M891 59h.01M702 68h.01M711 68h.01M720 68h.01M729 68h.01M765 68h.01M774 68h.01M783 68h.01M891 68h.01" stroke="#e2f646" stroke-width="3.1" stroke-linecap="round"/>
+<path d="M783 14h.01M792 14h.01M891 14h.01M900 14h.01M783 23h.01M792 23h.01M801 23h.01M891 23h.01M720 32h.01M729 32h.01M738 32h.01M747 32h.01M756 32h.01M765 32h.01M774 32h.01M783 32h.01M792 32h.01M801 32h.01M810 32h.01M819 32h.01M828 32h.01M837 32h.01M873 32h.01M882 32h.01M891 32h.01M711 41h.01M720 41h.01M729 41h.01M747 41h.01M756 41h.01M765 41h.01M774 41h.01M882 41h.01M891 41h.01M711 50h.01M720 50h.01M765 50h.01M774 50h.01M900 50h.01M909 50h.01M918 50h.01M927 50h.01M936 50h.01M711 59h.01M720 59h.01M729 59h.01M756 59h.01M765 59h.01M774 59h.01M900 59h.01M738 68h.01M747 68h.01M756 68h.01M900 68h.01" stroke="#e2f646" stroke-width="4.65" stroke-linecap="round"/>
+<path d="M801 14h.01M882 14h.01M810 23h.01M819 23h.01M873 23h.01M882 23h.01M846 32h.01M855 32h.01M864 32h.01M738 41h.01M729 50h.01M738 50h.01M747 50h.01M756 50h.01M738 59h.01M747 59h.01M909 59h.01M918 59h.01M927 59h.01M909 68h.01" stroke="#e2f646" stroke-width="6.2" stroke-linecap="round"/>
+<path d="M810 14h.01M819 14h.01M828 14h.01M837 14h.01M846 14h.01M855 14h.01M864 14h.01M873 14h.01M828 23h.01M837 23h.01M846 23h.01M855 23h.01M864 23h.01M936 59h.01M918 68h.01M927 68h.01M936 68h.01" stroke="#e2f646" stroke-width="7.75" stroke-linecap="round"/>
+<text x="95" y="285" class="serif" font-size="53" fill="#0b2545" font-style="italic">Linux</text>
+<path d="M711 233h.01M720 233h.01M729 233h.01M738 233h.01M747 233h.01M756 233h.01M918 233h.01M927 233h.01M918 242h.01M918 251h.01M927 251h.01M936 251h.01M801 269h.01M810 269h.01M855 269h.01M864 269h.01M873 269h.01M792 278h.01M801 278h.01M873 278h.01M693 287h.01M792 287h.01M882 287h.01" stroke="#20477a" stroke-width="1.55" stroke-linecap="round"/>
+<path d="M693 233h.01M702 233h.01M765 233h.01M774 233h.01M909 233h.01M693 242h.01M702 242h.01M711 242h.01M720 242h.01M729 242h.01M738 242h.01M747 242h.01M756 242h.01M765 242h.01M774 242h.01M900 242h.01M909 242h.01M693 251h.01M702 251h.01M711 251h.01M900 251h.01M909 251h.01M693 260h.01M702 260h.01M783 260h.01M792 260h.01M801 260h.01M810 260h.01M819 260h.01M828 260h.01M837 260h.01M846 260h.01M855 260h.01M864 260h.01M873 260h.01M900 260h.01M909 260h.01M918 260h.01M927 260h.01M936 260h.01M693 269h.01M702 269h.01M783 269h.01M792 269h.01M882 269h.01M891 269h.01M693 278h.01M702 278h.01M783 278h.01M882 278h.01M891 278h.01M702 287h.01M711 287h.01M720 287h.01M729 287h.01M765 287h.01M774 287h.01M783 287h.01M891 287h.01" stroke="#20477a" stroke-width="3.1" stroke-linecap="round"/>
+<path d="M783 233h.01M792 233h.01M891 233h.01M900 233h.01M783 242h.01M792 242h.01M801 242h.01M891 242h.01M720 251h.01M729 251h.01M738 251h.01M747 251h.01M756 251h.01M765 251h.01M774 251h.01M783 251h.01M792 251h.01M801 251h.01M810 251h.01M819 251h.01M828 251h.01M837 251h.01M873 251h.01M882 251h.01M891 251h.01M711 260h.01M720 260h.01M729 260h.01M747 260h.01M756 260h.01M765 260h.01M774 260h.01M882 260h.01M891 260h.01M711 269h.01M720 269h.01M765 269h.01M774 269h.01M900 269h.01M909 269h.01M918 269h.01M927 269h.01M936 269h.01M711 278h.01M720 278h.01M729 278h.01M756 278h.01M765 278h.01M774 278h.01M900 278h.01M738 287h.01M747 287h.01M756 287h.01M900 287h.01" stroke="#20477a" stroke-width="4.65" stroke-linecap="round"/>
+<path d="M801 233h.01M882 233h.01M810 242h.01M819 242h.01M873 242h.01M882 242h.01M846 251h.01M855 251h.01M864 251h.01M738 260h.01M729 269h.01M738 269h.01M747 269h.01M756 269h.01M738 278h.01M747 278h.01M909 278h.01M918 278h.01M927 278h.01M909 287h.01" stroke="#20477a" stroke-width="6.2" stroke-linecap="round"/>
+<path d="M810 233h.01M819 233h.01M828 233h.01M837 233h.01M846 233h.01M855 233h.01M864 233h.01M873 233h.01M828 242h.01M837 242h.01M846 242h.01M855 242h.01M864 242h.01M936 278h.01M918 287h.01M927 287h.01M936 287h.01" stroke="#20477a" stroke-width="7.75" stroke-linecap="round"/>
+<text x="165" y="123" class="mono" font-size="32" fill="#e2f646" font-weight="bold">assess</text>
+<text x="165" y="156" class="" font-size="22" fill="#fdfdf9" ><tspan class="long">Find OS dependencies</tspan><tspan class="short">Find OS APIs</tspan></text>
+<text x="480" y="123" class="mono" font-size="32" fill="#e2f646" font-weight="bold">record</text>
+<text x="480" y="156" class="" font-size="22" fill="#fdfdf9" ><tspan class="long">Run Windows scenarios</tspan><tspan class="short">Run scenarios</tspan></text>
+<text x="795" y="123" class="mono" font-size="32" fill="#e2f646" font-weight="bold">export</text>
+<text x="795" y="156" class="" font-size="22" fill="#fdfdf9" >Save the baseline</text>
+<text x="165" y="341" class="mono" font-size="32" fill="#0b2545" font-weight="bold">import</text>
+<text x="165" y="374" class="" font-size="22" fill="#0b2545" >Load the baseline</text>
+<text x="480" y="341" class="" font-size="32" fill="#0b2545" font-weight="bold">Port &amp; build</text>
+<text x="480" y="374" class="" font-size="22" fill="#0b2545" ><tspan class="long">Adapt the app for Linux</tspan><tspan class="short">Adapt code</tspan></text>
+<text x="795" y="341" class="mono" font-size="32" fill="#0b2545" font-weight="bold">replay</text>
+<text x="795" y="374" class="" font-size="22" fill="#0b2545" ><tspan class="long">Run the same scenarios</tspan><tspan class="short">Repeat tests</tspan></text>
+<text x="795" y="504" class="mono" font-size="32" fill="#0b2545" font-weight="bold">diff</text>
+<text x="795" y="537" class="" font-size="22" fill="#0b2545" ><tspan class="long">Compare outputs</tspan><tspan class="short">Compare</tspan></text>
+<text x="480" y="504" class="mono" font-size="32" fill="#0b2545" font-weight="bold">gate</text>
+<text x="480" y="537" class="" font-size="22" fill="#0b2545" ><tspan class="long">Check evidence and build</tspan><tspan class="short">Check inputs</tspan></text>
+<path transform="translate(272 112) rotate(0)" d="M0 0h83m-10-10 10 10-10 10" stroke="#e2f646" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(598 112) rotate(0)" d="M0 0h83m-10-10 10 10-10 10" stroke="#e2f646" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(272 330) rotate(0)" d="M0 0h83m-10-10 10 10-10 10" stroke="#0b2545" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(598 330) rotate(0)" d="M0 0h83m-10-10 10 10-10 10" stroke="#0b2545" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="291" y="183" width="378" height="60" rx="30" fill="#e2f646"/>
+<text x="458" y="221" class="" font-size="23" fill="#0b2545" font-weight="bold"><tspan class="long">Transfer windows.labundle</tspan><tspan class="short">Move .labundle</tspan></text>
+<path transform="translate(628 201) rotate(90)" d="M0 0h23m-10-10 10 10-10 10" stroke="#0b2545" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(795 399) rotate(90)" d="M0 0h60m-10-10 10 10-10 10" stroke="#0b2545" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(687 493) rotate(180)" d="M0 0h90m-10-10 10 10-10 10" stroke="#0b2545" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path transform="translate(480 461) rotate(-90)" d="M0 0h63m-10-10 10 10-10 10" stroke="#20477a" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="346" y="425" class="" font-size="22" fill="#20477a" font-weight="bold">Fix mismatch</text>
+<text x="346" y="451" class="" font-size="21" fill="#20477a" >Exit 1</text>
+<rect x="42" y="462" width="246" height="90" rx="16" fill="#0b2545"/>
+<text x="165" y="501" class="" font-size="32" fill="#e2f646" font-weight="bold">Match</text>
+<text x="165" y="532" class="" font-size="22" fill="#fdfdf9" >Exit 0</text>
+<path transform="translate(370 493) rotate(180)" d="M0 0h65m-10-10 10 10-10 10" stroke="#0b2545" stroke-width="3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+
+</svg>

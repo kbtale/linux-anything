@@ -1,0 +1,33 @@
+[profiles.original]
+tool = "ent-app"
+program = "python"
+script = "enterprise_svc.py"
+
+[profiles.linux]
+tool = "ent-app"
+program = "python"
+script = "enterprise_svc.py"
+
+[profiles.bad-denial]
+tool = "ent-app"
+program = "python"
+script = "enterprise_svc.py"
+args = ["--bad-denial"]
+
+[profiles.bad-proxy]
+tool = "ent-app"
+program = "python"
+script = "enterprise_svc.py"
+args = ["--bad-proxy"]
+
+[profiles.bad-restart]
+tool = "ent-app"
+program = "python"
+script = "enterprise_svc.py"
+args = ["--bad-restart"]
+
+[profiles.bad-locale]
+tool = "ent-app"
+program = "python"
+script = "enterprise_svc.py"
+args = ["--bad-locale"]
