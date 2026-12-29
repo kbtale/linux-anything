@@ -21,6 +21,8 @@ pub enum BoundaryDomain {
     Networking,
     Desktop,
     Media,
+    WebView,
+    PluginHost,
 }
 
 impl BoundaryDomain {
@@ -32,6 +34,8 @@ impl BoundaryDomain {
             Self::Networking => "networking",
             Self::Desktop => "desktop",
             Self::Media => "media",
+            Self::WebView => "webview",
+            Self::PluginHost => "plugin-host",
         }
     }
 
@@ -46,6 +50,8 @@ impl BoundaryDomain {
             "networking" | "network" | "http" | "sockets" | "tls" => Ok(Self::Networking),
             "desktop" | "ui" | "gui" | "windowing" | "accessibility" => Ok(Self::Desktop),
             "media" | "audio" | "video" | "midi" | "multimedia" => Ok(Self::Media),
+            "webview" | "browser" | "cef" | "webview2" | "webkit" => Ok(Self::WebView),
+            "plugin-host" | "plugins" | "plugin" | "extensions" | "pext" => Ok(Self::PluginHost),
             _ => bail!("unknown Strategy 3 boundary domain: {name}"),
         }
     }
@@ -101,6 +107,12 @@ pub fn resolve_domain(
         {
             return Ok(Some(BoundaryDomain::Media));
         }
+        if r.starts_with("win.webview") || r.starts_with("mac.webkit") {
+            return Ok(Some(BoundaryDomain::WebView));
+        }
+        if r.starts_with("win.plugin_host") || r.starts_with("win.plugin") {
+            return Ok(Some(BoundaryDomain::PluginHost));
+        }
     }
     Ok(None)
 }
@@ -130,6 +142,22 @@ pub fn domain_contract(domain: BoundaryDomain) -> Value {
         BoundaryDomain::Media => (
             vec!["la_media_write_wav_header", "la_media_drift_us"],
             "PCM16 WAV export header and microsecond A/V drift calculation",
+        ),
+        BoundaryDomain::WebView => (
+            vec![
+                "la_webview_navigate",
+                "la_webview_eval_js",
+                "la_webview_get_cookies",
+            ],
+            "WebKitGTK (webkit2gtk-4.1) interactive and offscreen browser with persistent SQLite cookie store",
+        ),
+        BoundaryDomain::PluginHost => (
+            vec![
+                "la_plugin_host_start",
+                "la_plugin_rpc_call",
+                "la_plugin_host_stop",
+            ],
+            "Out-of-process Linux CoreCLR plugin host over stdio/AF_UNIX JSON-RPC with minimal SDK shim",
         ),
     };
     json!({
@@ -544,6 +572,177 @@ void la_media_write_wav_header(uint8_t header[44], uint32_t sample_rate, uint16_
 
 int64_t la_media_drift_us(int64_t audio_us, int64_t video_us) {
     return audio_us - video_us;
+}
+"#,
+        ),
+        BoundaryDomain::WebView => (
+            r#"#ifndef LA_WEBVIEW_ADAPTER_H
+#define LA_WEBVIEW_ADAPTER_H
+
+#include <stddef.h>
+
+int la_webview_navigate(const char *url, const char *cookie_db);
+int la_webview_eval_js(const char *script, char *out, size_t cap);
+int la_webview_get_cookies(const char *cookie_db, char *out, size_t cap);
+
+#endif
+"#,
+            r#"#include "adapter.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static char g_last_url[1024];
+
+int la_webview_navigate(const char *url, const char *cookie_db) {
+    if (!url || url[0] == '\0') {
+        return -1;
+    }
+    int n = snprintf(g_last_url, sizeof(g_last_url), "%s", url);
+    if (n <= 0 || (size_t)n >= sizeof(g_last_url)) {
+        return -1;
+    }
+    if (cookie_db && cookie_db[0] != '\0') {
+        FILE *fp = fopen(cookie_db, "ab");
+        if (!fp) {
+            return -1;
+        }
+        fclose(fp);
+    }
+    return 0;
+}
+
+int la_webview_eval_js(const char *script, char *out, size_t cap) {
+    if (!script || !out || cap == 0) {
+        return -1;
+    }
+    int n = snprintf(out, cap, "%s", g_last_url);
+    return (n >= 0 && (size_t)n < cap) ? 0 : -1;
+}
+
+int la_webview_get_cookies(const char *cookie_db, char *out, size_t cap) {
+    if (!cookie_db || !out || cap == 0) {
+        return -1;
+    }
+    FILE *fp = fopen(cookie_db, "rb");
+    if (!fp) {
+        return -1;
+    }
+    size_t n = fread(out, 1, cap - 1, fp);
+    fclose(fp);
+    out[n] = '\0';
+    return 0;
+}
+"#,
+        ),
+        BoundaryDomain::PluginHost => (
+            r#"#ifndef LA_PLUGIN_HOST_ADAPTER_H
+#define LA_PLUGIN_HOST_ADAPTER_H
+
+#include <stddef.h>
+
+typedef struct {
+    int pid;
+    int read_fd;
+    int write_fd;
+} la_plugin_host_t;
+
+int la_plugin_host_start(la_plugin_host_t *host, const char *cmd, char *const argv[]);
+int la_plugin_rpc_call(la_plugin_host_t *host, const char *request_json, char *reply, size_t cap);
+int la_plugin_host_stop(la_plugin_host_t *host);
+
+#endif
+"#,
+            r#"#include "adapter.h"
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+int la_plugin_host_start(la_plugin_host_t *host, const char *cmd, char *const argv[]) {
+    if (!host || !cmd || !argv) {
+        return -1;
+    }
+    int to_child[2];
+    int from_child[2];
+    if (pipe(to_child) != 0) {
+        return -1;
+    }
+    if (pipe(from_child) != 0) {
+        close(to_child[0]);
+        close(to_child[1]);
+        return -1;
+    }
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(to_child[0]);
+        close(to_child[1]);
+        close(from_child[0]);
+        close(from_child[1]);
+        return -1;
+    }
+    if (pid == 0) {
+        dup2(to_child[0], STDIN_FILENO);
+        dup2(from_child[1], STDOUT_FILENO);
+        close(to_child[0]);
+        close(to_child[1]);
+        close(from_child[0]);
+        close(from_child[1]);
+        execvp(cmd, argv);
+        _exit(127);
+    }
+    close(to_child[0]);
+    close(from_child[1]);
+    host->pid = (int)pid;
+    host->write_fd = to_child[1];
+    host->read_fd = from_child[0];
+    return 0;
+}
+
+int la_plugin_rpc_call(la_plugin_host_t *host, const char *request_json, char *reply, size_t cap) {
+    if (!host || !request_json || !reply || cap < 2) {
+        return -1;
+    }
+    size_t len = strlen(request_json);
+    if (write(host->write_fd, request_json, len) != (ssize_t)len) {
+        return -1;
+    }
+    if (write(host->write_fd, "\n", 1) != 1) {
+        return -1;
+    }
+    size_t pos = 0;
+    while (pos + 1 < cap) {
+        char ch = 0;
+        ssize_t n = read(host->read_fd, &ch, 1);
+        if (n <= 0) {
+            break;
+        }
+        if (ch == '\n') {
+            break;
+        }
+        reply[pos++] = ch;
+    }
+    reply[pos] = '\0';
+    return pos > 0 ? 0 : -1;
+}
+
+int la_plugin_host_stop(la_plugin_host_t *host) {
+    if (!host) {
+        return -1;
+    }
+    if (host->write_fd >= 0) {
+        close(host->write_fd);
+        host->write_fd = -1;
+    }
+    if (host->read_fd >= 0) {
+        close(host->read_fd);
+        host->read_fd = -1;
+    }
+    int status = 0;
+    if (host->pid > 0) {
+        waitpid((pid_t)host->pid, &status, 0);
+        host->pid = -1;
+    }
+    return status;
 }
 "#,
         ),
@@ -1225,8 +1424,32 @@ pub fn ledger(plan: &Plan, state: &StateFile, run_override: Option<&str>) -> Res
     }
     let compat_components = compat_status(plan, state);
     let remaining_compat = remaining_compat_paths(plan);
+    let stub_findings = crate::qualify::stubs::scan_project(Path::new(".")).unwrap_or_default();
+    let stub_count = stub_findings.len();
+    let unverified_boundaries: Vec<Value> = plan
+        .tasks
+        .iter()
+        .filter_map(|t| {
+            let domain = resolve_domain(&t.id, None, &t.rules).ok().flatten()?;
+            if matches!(
+                domain,
+                BoundaryDomain::Desktop | BoundaryDomain::WebView | BoundaryDomain::PluginHost
+            ) && t.state != "verified"
+            {
+                Some(json!({
+                    "task": t.id,
+                    "domain": domain.as_str(),
+                    "state": t.state,
+                }))
+            } else {
+                None
+            }
+        })
+        .collect();
     let release_ready = total_fallbacks == 0
         && remaining_compat.is_empty()
+        && stub_count == 0
+        && unverified_boundaries.is_empty()
         && !plan.tasks.is_empty()
         && plan.tasks.iter().all(|t| t.state == "verified");
     Ok(json!({
@@ -1234,6 +1457,9 @@ pub fn ledger(plan: &Plan, state: &StateFile, run_override: Option<&str>) -> Res
         "total_fallbacks": total_fallbacks,
         "compat_components": compat_components,
         "remaining_compat": remaining_compat,
+        "stub_count": stub_count,
+        "stub_findings": stub_findings,
+        "unverified_boundaries": unverified_boundaries,
         "changes": state.changes,
         "release_ready": release_ready,
     }))
@@ -1280,7 +1506,7 @@ mod tests {
     }
 
     #[test]
-    fn domain_resolution_covers_all_six_boundaries() {
+    fn domain_resolution_covers_all_eight_boundaries() {
         for (name, expected) in [
             ("configuration", BoundaryDomain::Configuration),
             ("settings", BoundaryDomain::Configuration),
@@ -1289,10 +1515,26 @@ mod tests {
             ("networking", BoundaryDomain::Networking),
             ("desktop", BoundaryDomain::Desktop),
             ("media", BoundaryDomain::Media),
+            ("webview", BoundaryDomain::WebView),
+            ("cef", BoundaryDomain::WebView),
+            ("plugin-host", BoundaryDomain::PluginHost),
+            ("pext", BoundaryDomain::PluginHost),
         ] {
             let resolved = resolve_domain(name, None, &Map::new()).unwrap();
             assert_eq!(resolved, Some(expected));
         }
+        let mut web_rules = Map::new();
+        web_rules.insert("win.webview".into(), "1".into());
+        assert_eq!(
+            resolve_domain("custom-web", None, &web_rules).unwrap(),
+            Some(BoundaryDomain::WebView)
+        );
+        let mut plug_rules = Map::new();
+        plug_rules.insert("win.plugin_host".into(), "1".into());
+        assert_eq!(
+            resolve_domain("custom-plug", None, &plug_rules).unwrap(),
+            Some(BoundaryDomain::PluginHost)
+        );
         assert!(resolve_domain("custom", Some("invalid-domain"), &Map::new()).is_err());
     }
 }

@@ -2,6 +2,7 @@ pub mod archive;
 pub mod bundles;
 pub mod managed;
 pub mod native;
+pub mod plugins;
 
 use crate::{
     behavior::{model::digest, storage},
@@ -37,6 +38,42 @@ pub enum Action {
         unpack: Option<PathBuf>,
         #[arg(long, value_name = "FILE")]
         verify: Option<PathBuf>,
+        #[arg(long, default_value_t = DEFAULT_MAX_FILES)]
+        max_files: usize,
+        #[arg(long, default_value_t = DEFAULT_MAX_BYTES)]
+        max_bytes: u64,
+    },
+    #[command(
+        name = "plugins-audit",
+        about = "Classify packaged .NET plugins and extract the minimal host SDK ABI surface"
+    )]
+    PluginsAudit {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Reference host SDK assembly (.dll) to compute minimal ABI coverage"
+        )]
+        sdk: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "CMD",
+            help = "Run candidate plugin host command against each audited plugin ({plugin} placeholder or trailing arg)"
+        )]
+        verify_host: Option<String>,
+        #[arg(
+            long,
+            default_value_t = 1,
+            help = "Minimum number of audited plugins that must instantiate cleanly under --verify-host"
+        )]
+        min_loaded: usize,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Write SHA-256 plugin host verification receipt for migration gate enforcement"
+        )]
+        save_proof: Option<PathBuf>,
         #[arg(long, default_value_t = DEFAULT_MAX_FILES)]
         max_files: usize,
         #[arg(long, default_value_t = DEFAULT_MAX_BYTES)]
@@ -1397,6 +1434,77 @@ impl Action {
                     }
                 }
                 Ok(ExitCode::SUCCESS)
+            }
+            Self::PluginsAudit {
+                path,
+                sdk,
+                verify_host,
+                min_loaded,
+                save_proof,
+                max_files,
+                max_bytes,
+            } => {
+                let mut report =
+                    plugins::audit_plugins(path, sdk.as_deref(), *max_files, *max_bytes)?;
+                if let Some(cmd) = verify_host.as_deref() {
+                    plugins::verify_with_host(
+                        &mut report,
+                        path,
+                        cmd,
+                        *min_loaded,
+                        save_proof.as_deref(),
+                    )?;
+                }
+                if json_output {
+                    println!("{}", serde_json::to_string_pretty(&report)?);
+                } else {
+                    println!(
+                        "{} plugins audited | tiers: {:?}",
+                        report.plugin_count, report.tier_counts
+                    );
+                    if let Some(surface) = &report.sdk_surface {
+                        println!(
+                            "SDK {} {} (strong_name={}): {}/{} types referenced ({:.2}%)",
+                            surface.sdk_assembly,
+                            surface.sdk_version,
+                            surface.strong_name_signed,
+                            surface.referenced_type_count,
+                            surface.total_sdk_types,
+                            surface.coverage_percent
+                        );
+                    }
+                    if let Some(hv) = &report.host_verification {
+                        println!(
+                            "Host verification: {}/{} loaded (min {}): {}",
+                            hv.loaded_count,
+                            hv.total_tested,
+                            hv.min_loaded,
+                            if hv.passed { "passed" } else { "FAILED" }
+                        );
+                        if !hv.missing_assemblies.is_empty() {
+                            println!("  missing assemblies: {}", hv.missing_assemblies.join(", "));
+                        }
+                        if !hv.missing_types.is_empty() {
+                            println!("  missing types: {}", hv.missing_types.join(", "));
+                        }
+                    }
+                    for p in &report.plugins {
+                        println!(
+                            "  [{}] {} | {} assemblies | {} native bins | {} P/Invoke libs | {} SDK types",
+                            p.tier,
+                            p.package,
+                            p.assemblies.len(),
+                            p.native_binaries.len(),
+                            p.pinvoke_libraries.len(),
+                            p.sdk_types_used.len()
+                        );
+                    }
+                }
+                if report.host_verification.as_ref().is_some_and(|v| !v.passed) {
+                    Ok(ExitCode::from(1))
+                } else {
+                    Ok(ExitCode::SUCCESS)
+                }
             }
         }
     }

@@ -28,6 +28,13 @@ fn tools(execute: bool) -> Vec<Tool> {
             required: &[],
         },
         Tool {
+            name: "qualify-stubs",
+            description: "Scan production source files for stub types, NotImplemented throws and silent no-op classes",
+            argument: None,
+            flags: &["project", "fail-on-findings"],
+            required: &[],
+        },
+        Tool {
             name: "qualify-report",
             description: "Summarize qualification metrics across an external evaluation vault",
             argument: None,
@@ -74,6 +81,17 @@ fn tools(execute: bool) -> Vec<Tool> {
                 &["unpack", "verify"]
             } else {
                 &["verify"]
+            },
+            required: &[],
+        },
+        Tool {
+            name: "plugins-audit",
+            description: "Classify packaged .NET plugins and extract the minimal host SDK ABI surface",
+            argument: Some("path"),
+            flags: if execute {
+                &["sdk", "verify-host", "min-loaded", "save-proof"]
+            } else {
+                &["sdk"]
             },
             required: &[],
         },
@@ -351,6 +369,8 @@ impl Tool {
             cmd.args(["cleanroom", "audit", "--json"]);
         } else if self.name == "qualify-scan" {
             cmd.args(["qualify", "scan", "--json"]);
+        } else if self.name == "qualify-stubs" {
+            cmd.args(["qualify", "stubs", "--json"]);
         } else if self.name == "qualify-report" {
             cmd.args(["qualify", "report", "--json"]);
         } else if self.name == "qualify-verify" {
@@ -387,12 +407,18 @@ impl Tool {
                 }
                 continue;
             }
-            let s = v.as_str().context("expected a string")?;
+            let owned_s;
+            let s = if key == "min-loaded" && v.is_u64() {
+                owned_s = v.as_u64().unwrap().to_string();
+                owned_s.as_str()
+            } else {
+                v.as_str().context("expected a string")?
+            };
             ensure!(!s.starts_with('-') && !s.contains('\0'), "invalid argument");
             if let Some(root) = &policy.workspace_root
                 && matches!(
                     key.as_str(),
-                    "path" | "project" | "file" | "from" | "out" | "compile" | "pe" | "dir" | "binary" | "library" | "caller" | "source" | "sysroot"
+                    "path" | "project" | "file" | "from" | "out" | "compile" | "pe" | "dir" | "binary" | "library" | "caller" | "source" | "sysroot" | "sdk" | "save-proof"
                 )
             {
                 let p = Path::new(s);

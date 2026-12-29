@@ -378,6 +378,7 @@ const EXTRA_COMMAND_GROUPS: &[(&str, &[&str])] = &[
             "traps",
             "abi",
             "ingest",
+            "plugins-audit",
             "deps",
             "hardware",
             "discover",
