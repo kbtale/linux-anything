@@ -711,12 +711,33 @@ fn parse_dotnet_resources(raw: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
     Ok(entries)
 }
 
+pub fn is_versioned_lib(stem: &str, prefix: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    let pref = prefix.to_ascii_lowercase();
+    lower == pref
+        || lower.starts_with(&format!("{pref}_"))
+        || (lower.starts_with(&pref)
+            && !lower[pref.len()..].is_empty()
+            && lower[pref.len()..]
+                .bytes()
+                .all(|b| b.is_ascii_digit() || b == b'_'))
+}
+
 fn rule_for_pinvoke(lib: &str, entry: &str) -> Option<String> {
     if let Some(r) = rules::lookup(entry) {
         return Some(r.id.to_string());
     }
     let lower = lib.to_ascii_lowercase();
     let stem = lower.trim_end_matches(".dll");
+    if stem.starts_with("d3dcompiler_") {
+        return Some("win.graphics_managed".into());
+    }
+    if is_versioned_lib(stem, "rlm")
+        || is_versioned_lib(stem, "lmgr")
+        || stem.starts_with("hasp_windows")
+    {
+        return Some("win.licensing".into());
+    }
     rules::lookup(lib)
         .or_else(|| rules::lookup(&format!("{stem}.dll")))
         .map(|r| r.id.to_string())
@@ -1222,6 +1243,16 @@ pub fn parse_managed(data: &[u8], pe: &PeInfo, ext: &str) -> Result<ManagedInfo>
                     || owner.starts_with("Windows.")
                     || owner == "System.Windows.MessageBox"
                     || owner == "System.Windows.Forms.MessageBox"
+                    || owner.starts_with("DevExpress.")
+                    || owner.starts_with("Telerik.WinControls")
+                    || owner.starts_with("Infragistics.Win")
+                    || owner.starts_with("Syncfusion.Windows.Forms")
+                    || owner.starts_with("SharpDX.")
+                    || owner.starts_with("Vortice.")
+                    || owner.starts_with("SlimDX.")
+                    || owner.starts_with("CefSharp.")
+                    || owner.starts_with("Microsoft.Web.WebView2")
+                    || owner.starts_with("Playnite.SDK")
                     || rules::lookup(&owner).is_some()
                     || rules::lookup(&full).is_some()
                 {

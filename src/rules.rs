@@ -821,6 +821,52 @@ pub static RULES: &[Rule] = &[
         "MetadataPlugin",
         "GenericPlugin"
     ),
+    rule!(
+        "win.winforms_suite",
+        "windows",
+        "desktop",
+        "subsystem replacement",
+        "Replace Windows-only WinForms and commercial control suites (DevExpress, Telerik, Infragistics, Syncfusion, GDI+ System.Drawing.Common) with a native Linux UI shell (Avalonia UI or GTK4) wired to preserved pure-IL .NET engine assemblies, and verify screens against Windows UI Automation recordings.",
+        "DevExpress.XtraEditors",
+        "DevExpress.XtraBars",
+        "DevExpress.XtraGrid",
+        "DevExpress.XtraTreeList",
+        "DevExpress.XtraLayout",
+        "DevExpress.Utils",
+        "Telerik.WinControls",
+        "Infragistics.Win",
+        "Syncfusion.Windows.Forms",
+        "System.Drawing.Common"
+    ),
+    rule!(
+        "win.graphics_managed",
+        "windows",
+        "graphics",
+        "subsystem replacement",
+        "Isolate managed Direct3D 11 and DXGI bindings (SharpDX, Vortice, SlimDX, d3dcompiler_47.dll) behind a Linux graphics boundary targeting Vulkan/OpenGL/wgpu or DXVK-Native (libdxvk_d3d11.so + libdxvk_dxgi.so via NativeLibrary.SetDllImportResolver), and verify rendered frames with the graphics observer.",
+        "SharpDX.Direct3D11",
+        "SharpDX.DXGI",
+        "Vortice.Direct3D11",
+        "Vortice.DXGI",
+        "SlimDX.Direct3D11",
+        "d3dcompiler_47.dll",
+        "d3d11.dll",
+        "dxgi.dll"
+    ),
+    rule!(
+        "win.licensing",
+        "windows",
+        "licensing",
+        "product decision",
+        "License manager bindings (RLM, FlexNet, Sentinel) are a product and vendor-library boundary. Obtain the vendor's official native Linux shared library (such as librlm.so) and bind it via NativeLibrary.SetDllImportResolver or record an explicit licensing decision; never bypass DRM.",
+        "rlm_init",
+        "rlm_checkout",
+        "rlm.dll",
+        "lmgr.dll",
+        "lc_checkout",
+        "hasp_windows_x64.dll",
+        "hasp_login"
+    ),
 ];
 pub fn lookup(api: &str) -> Option<&'static Rule> {
     RULES.iter().find(|r| r.apis.contains(&api))

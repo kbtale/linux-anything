@@ -7,7 +7,7 @@ use anyhow::{Context, Result, ensure};
 use clap::Subcommand;
 use graph::{Decision, Plan, StateFile};
 use serde_json::{Value, json};
-use std::{fmt::Write, path::Path, process::ExitCode};
+use std::{fmt::Write, fs, path::Path, process::ExitCode};
 
 #[derive(Subcommand)]
 pub enum Action {
@@ -15,6 +15,12 @@ pub enum Action {
     Plan {
         #[arg(default_value = ".")]
         path: std::path::PathBuf,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Generate or merge migration.toml tasks from a saved ingest JSON report"
+        )]
+        from_ingest: Option<std::path::PathBuf>,
     },
     #[command(about = "Show current progress and stale evidence")]
     Status,
@@ -271,8 +277,25 @@ fn documents(plan: &Plan, state: &StateFile, focus: Option<&str>) -> Result<Stri
 
 impl Action {
     fn execute(&self) -> Result<(u8, Value)> {
+        let mut seeded_from_ingest: Option<Vec<String>> = None;
         match self {
-            Self::Plan { path } => std::env::set_current_dir(path)?,
+            Self::Plan { path, from_ingest } => {
+                let ingest_val = if let Some(report_path) = from_ingest {
+                    let raw = fs::read(report_path).with_context(|| {
+                        format!("read ingest report {}", report_path.display())
+                    })?;
+                    Some(
+                        serde_json::from_slice::<Value>(&raw)
+                            .context("parse ingest report JSON")?,
+                    )
+                } else {
+                    None
+                };
+                std::env::set_current_dir(path)?;
+                if let Some(ref val) = ingest_val {
+                    seeded_from_ingest = Some(graph::seed_from_ingest(val)?);
+                }
+            }
             Self::Fuzz {
                 case,
                 profile,
@@ -431,6 +454,9 @@ impl Action {
         state.save()?;
         let body = documents(&plan, &state, focus)?;
         let mut result = summary(&plan, &state);
+        if let Some(seeded) = seeded_from_ingest {
+            result["seeded_from_ingest"] = json!(seeded);
+        }
         if matches!(self, Self::Handoff { .. }) {
             result["handoff"] = json!(body)
         }

@@ -23,6 +23,7 @@ pub enum BoundaryDomain {
     Media,
     WebView,
     PluginHost,
+    Graphics,
 }
 
 impl BoundaryDomain {
@@ -36,6 +37,7 @@ impl BoundaryDomain {
             Self::Media => "media",
             Self::WebView => "webview",
             Self::PluginHost => "plugin-host",
+            Self::Graphics => "graphics",
         }
     }
 
@@ -52,6 +54,8 @@ impl BoundaryDomain {
             "media" | "audio" | "video" | "midi" | "multimedia" => Ok(Self::Media),
             "webview" | "browser" | "cef" | "webview2" | "webkit" => Ok(Self::WebView),
             "plugin-host" | "plugins" | "plugin" | "extensions" | "pext" => Ok(Self::PluginHost),
+            "graphics" | "gpu" | "d3d11" | "direct3d" | "directx" | "dxgi" | "vulkan"
+            | "render" | "viewport" => Ok(Self::Graphics),
             _ => bail!("unknown Strategy 3 boundary domain: {name}"),
         }
     }
@@ -94,11 +98,19 @@ pub fn resolve_domain(
             return Ok(Some(BoundaryDomain::Networking));
         }
         if r.starts_with("win.window")
+            || r.starts_with("win.winforms_suite")
             || r.starts_with("win.ui")
             || r.starts_with("mac.cocoa")
             || r.starts_with("mac.appkit")
         {
             return Ok(Some(BoundaryDomain::Desktop));
+        }
+        if r.starts_with("win.graphics")
+            || r.starts_with("win.direct3d")
+            || r.starts_with("win.d3d")
+            || r.starts_with("mac.metal")
+        {
+            return Ok(Some(BoundaryDomain::Graphics));
         }
         if r.starts_with("win.audio")
             || r.starts_with("win.wasapi")
@@ -158,6 +170,14 @@ pub fn domain_contract(domain: BoundaryDomain) -> Value {
                 "la_plugin_host_stop",
             ],
             "Out-of-process Linux CoreCLR plugin host over stdio/AF_UNIX JSON-RPC with minimal SDK shim",
+        ),
+        BoundaryDomain::Graphics => (
+            vec![
+                "la_gfx_init",
+                "la_gfx_create_swapchain",
+                "la_gfx_present_frame",
+            ],
+            "Vulkan/wgpu native renderer or DXVK-Native (libdxvk_d3d11.so + libdxvk_dxgi.so) via NativeLibrary.SetDllImportResolver",
         ),
     };
     json!({
@@ -743,6 +763,83 @@ int la_plugin_host_stop(la_plugin_host_t *host) {
         host->pid = -1;
     }
     return status;
+}
+"#,
+        ),
+        BoundaryDomain::Graphics => (
+            r#"#ifndef LA_GRAPHICS_ADAPTER_H
+#define LA_GRAPHICS_ADAPTER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct {
+    uint32_t width;
+    uint32_t height;
+    int backend_id;
+    int initialized;
+} la_gfx_surface_t;
+
+int la_gfx_init(la_gfx_surface_t *surface, int backend_id);
+int la_gfx_create_swapchain(la_gfx_surface_t *surface, uint32_t width, uint32_t height);
+int la_gfx_present_frame(la_gfx_surface_t *surface, const uint8_t *rgba, size_t byte_len, const char *summary_path);
+
+#endif
+"#,
+            r#"#include "adapter.h"
+#include <stdio.h>
+
+int la_gfx_init(la_gfx_surface_t *surface, int backend_id) {
+    if (!surface || backend_id < 0) {
+        return -1;
+    }
+    surface->width = 0;
+    surface->height = 0;
+    surface->backend_id = backend_id;
+    surface->initialized = 1;
+    return 0;
+}
+
+int la_gfx_create_swapchain(la_gfx_surface_t *surface, uint32_t width, uint32_t height) {
+    if (!surface || !surface->initialized || width == 0 || height == 0) {
+        return -1;
+    }
+    surface->width = width;
+    surface->height = height;
+    return 0;
+}
+
+int la_gfx_present_frame(la_gfx_surface_t *surface, const uint8_t *rgba, size_t byte_len, const char *summary_path) {
+    if (!surface || !surface->initialized || !rgba || surface->width == 0 || surface->height == 0) {
+        return -1;
+    }
+    size_t expected = (size_t)surface->width * (size_t)surface->height * 4u;
+    if (byte_len < expected) {
+        return -1;
+    }
+    uint64_t r = 0, g = 0, b = 0, a = 0;
+    size_t pixels = (size_t)surface->width * (size_t)surface->height;
+    for (size_t i = 0; i < pixels; i++) {
+        r += rgba[i * 4u];
+        g += rgba[i * 4u + 1u];
+        b += rgba[i * 4u + 2u];
+        a += rgba[i * 4u + 3u];
+    }
+    if (summary_path && summary_path[0] != '\0') {
+        FILE *fp = fopen(summary_path, "wb");
+        if (!fp) {
+            return -1;
+        }
+        fprintf(fp, "%ux%u mean=%llu,%llu,%llu,%llu\n",
+            surface->width,
+            surface->height,
+            (unsigned long long)(r / pixels),
+            (unsigned long long)(g / pixels),
+            (unsigned long long)(b / pixels),
+            (unsigned long long)(a / pixels));
+        fclose(fp);
+    }
+    return 0;
 }
 "#,
         ),
@@ -1433,7 +1530,10 @@ pub fn ledger(plan: &Plan, state: &StateFile, run_override: Option<&str>) -> Res
             let domain = resolve_domain(&t.id, None, &t.rules).ok().flatten()?;
             if matches!(
                 domain,
-                BoundaryDomain::Desktop | BoundaryDomain::WebView | BoundaryDomain::PluginHost
+                BoundaryDomain::Desktop
+                    | BoundaryDomain::WebView
+                    | BoundaryDomain::PluginHost
+                    | BoundaryDomain::Graphics
             ) && t.state != "verified"
             {
                 Some(json!({
@@ -1506,7 +1606,7 @@ mod tests {
     }
 
     #[test]
-    fn domain_resolution_covers_all_eight_boundaries() {
+    fn domain_resolution_covers_all_nine_boundaries() {
         for (name, expected) in [
             ("configuration", BoundaryDomain::Configuration),
             ("settings", BoundaryDomain::Configuration),
@@ -1519,6 +1619,9 @@ mod tests {
             ("cef", BoundaryDomain::WebView),
             ("plugin-host", BoundaryDomain::PluginHost),
             ("pext", BoundaryDomain::PluginHost),
+            ("graphics", BoundaryDomain::Graphics),
+            ("d3d11", BoundaryDomain::Graphics),
+            ("vulkan", BoundaryDomain::Graphics),
         ] {
             let resolved = resolve_domain(name, None, &Map::new()).unwrap();
             assert_eq!(resolved, Some(expected));
@@ -1534,6 +1637,18 @@ mod tests {
         assert_eq!(
             resolve_domain("custom-plug", None, &plug_rules).unwrap(),
             Some(BoundaryDomain::PluginHost)
+        );
+        let mut gfx_rules = Map::new();
+        gfx_rules.insert("win.graphics_managed".into(), "1".into());
+        assert_eq!(
+            resolve_domain("custom-gfx", None, &gfx_rules).unwrap(),
+            Some(BoundaryDomain::Graphics)
+        );
+        let mut suite_rules = Map::new();
+        suite_rules.insert("win.winforms_suite".into(), "1".into());
+        assert_eq!(
+            resolve_domain("custom-ui", None, &suite_rules).unwrap(),
+            Some(BoundaryDomain::Desktop)
         );
         assert!(resolve_domain("custom", Some("invalid-domain"), &Map::new()).is_err());
     }

@@ -689,7 +689,9 @@ pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
         if let Ok(Some(domain)) = subsystem::resolve_domain(&task.id, None, &task.rules)
             && matches!(
                 domain,
-                subsystem::BoundaryDomain::WebView | subsystem::BoundaryDomain::PluginHost
+                subsystem::BoundaryDomain::WebView
+                    | subsystem::BoundaryDomain::PluginHost
+                    | subsystem::BoundaryDomain::Graphics
             )
         {
             ensure!(
@@ -747,4 +749,245 @@ pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
         state.save()?;
     }
     Ok(())
+}
+
+pub fn seed_from_ingest(ingest_json: &serde_json::Value) -> Result<Vec<String>> {
+    ensure!(
+        ingest_json["schema_version"] == 1,
+        "ingest report must have schema_version 1"
+    );
+    let mut config = if Path::new("migration.toml").try_exists()? {
+        toml::from_str::<Config>(&fs::read_to_string("migration.toml")?)?
+    } else {
+        Config::default()
+    };
+
+    let mut seeded = Set::new();
+    let findings = ingest_json["findings"].as_array();
+    let mut covered_rules = Set::new();
+
+    let has_rule = |rule_id: &str| -> bool {
+        findings
+            .into_iter()
+            .flatten()
+            .any(|f| f["rule"].as_str() == Some(rule_id))
+    };
+
+    if let Some(cl_val) = ingest_json.get("dotnet_closure")
+        && !cl_val.is_null()
+    {
+        let cl: crate::ingest::closure::DotnetClosureReport =
+            serde_json::from_value(cl_val.clone()).context("invalid dotnet_closure in ingest report")?;
+
+        let tier1_paths: Vec<String> = cl
+            .assemblies
+            .iter()
+            .filter(|a| a.tier == crate::ingest::closure::TIER1)
+            .map(|a| a.path.clone())
+            .collect();
+        let has_core = !tier1_paths.is_empty();
+        if has_core {
+            let spec = config.tasks.entry("core-engine".into()).or_default();
+            for p in tier1_paths {
+                spec.files.insert(p);
+            }
+            let note = format!(
+                "Verify {} Tier-1 pure-IL assemblies directly on Linux CoreCLR without recompiling them.",
+                spec.files.len()
+            );
+            if !spec.constraints.contains(&note) {
+                spec.constraints.push(note);
+            }
+            seeded.insert("core-engine".to_string());
+        }
+
+        let win32_shims: Vec<_> = cl
+            .native_shims
+            .iter()
+            .filter(|s| s.category == "win32" || s.category == "other")
+            .collect();
+        let has_shims = !win32_shims.is_empty();
+        if has_shims {
+            let spec = config.tasks.entry("native-shims".into()).or_default();
+            if has_core {
+                spec.depends.insert("core-engine".into());
+            }
+            spec.rules.insert("interop.native".into());
+            covered_rules.insert("interop.native".to_string());
+            let mut dll_summary = Vec::new();
+            for s in &win32_shims {
+                if let Some(ref r) = s.rule {
+                    spec.rules.insert(r.clone());
+                    covered_rules.insert(r.clone());
+                }
+                dll_summary.push(format!("{} ({} exports)", s.library, s.entry_points.len()));
+            }
+            let note = format!(
+                "Bind native P/Invoke shims via NativeLibrary.SetDllImportResolver: {}",
+                dll_summary.join(", ")
+            );
+            if !spec.constraints.contains(&note) {
+                spec.constraints.push(note);
+            }
+            seeded.insert("native-shims".to_string());
+        }
+
+        let has_licensing = !cl.licensing_libraries.is_empty() || has_rule("win.licensing");
+        if has_licensing {
+            let spec = config.tasks.entry("licensing".into()).or_default();
+            if has_core {
+                spec.depends.insert("core-engine".into());
+            }
+            spec.rules.insert("win.licensing".into());
+            spec.decisions.insert("win.licensing".into());
+            covered_rules.insert("win.licensing".to_string());
+            let note = format!(
+                "Vendor licensing boundary ({}). Obtain official native Linux shared libraries (for example librlm.so) and bind them via DllImportResolver; never bypass DRM.",
+                cl.licensing_libraries.join(", ")
+            );
+            if !spec.constraints.contains(&note) {
+                spec.constraints.push(note);
+            }
+            seeded.insert("licensing".to_string());
+        }
+
+        let tier4_count = *cl
+            .tier_counts
+            .get(crate::ingest::closure::TIER4)
+            .unwrap_or(&0);
+        let has_graphics = tier4_count > 0
+            || !cl.graphics_frameworks.is_empty()
+            || has_rule("win.graphics_managed")
+            || has_rule("win.graphics");
+        if has_graphics {
+            let spec = config.tasks.entry("graphics".into()).or_default();
+            if has_core {
+                spec.depends.insert("core-engine".into());
+            }
+            if has_shims {
+                spec.depends.insert("native-shims".into());
+            }
+            spec.rules.insert("win.graphics_managed".into());
+            covered_rules.insert("win.graphics_managed".to_string());
+            if has_rule("win.graphics") {
+                spec.rules.insert("win.graphics".into());
+                covered_rules.insert("win.graphics".to_string());
+            }
+            let note = "Replace Direct3D 11 / DXGI bindings with Vulkan/wgpu or DXVK-Native (libdxvk_d3d11.so + libdxvk_dxgi.so) via NativeLibrary.SetDllImportResolver.".to_string();
+            if !spec.constraints.contains(&note) {
+                spec.constraints.push(note);
+            }
+            seeded.insert("graphics".to_string());
+        }
+
+        let has_webview = !cl.webview_frameworks.is_empty() || has_rule("win.webview");
+        if has_webview {
+            let spec = config.tasks.entry("webview".into()).or_default();
+            if has_core {
+                spec.depends.insert("core-engine".into());
+            }
+            if has_shims {
+                spec.depends.insert("native-shims".into());
+            }
+            spec.rules.insert("win.webview".into());
+            covered_rules.insert("win.webview".to_string());
+            seeded.insert("webview".to_string());
+        }
+
+        let has_plugin_host = cl.plugin_host_detected || has_rule("win.plugin_host");
+        if has_plugin_host {
+            let spec = config.tasks.entry("plugin-host".into()).or_default();
+            if has_core {
+                spec.depends.insert("core-engine".into());
+            }
+            if has_shims {
+                spec.depends.insert("native-shims".into());
+            }
+            spec.rules.insert("win.plugin_host".into());
+            covered_rules.insert("win.plugin_host".to_string());
+            seeded.insert("plugin-host".to_string());
+        }
+
+        let tier3_count = *cl
+            .tier_counts
+            .get(crate::ingest::closure::TIER3)
+            .unwrap_or(&0);
+        let has_desktop = tier3_count > 0
+            || !cl.ui_frameworks.is_empty()
+            || has_rule("win.winforms_suite")
+            || has_rule("win.window");
+        if has_desktop {
+            let spec = config.tasks.entry("desktop".into()).or_default();
+            for dep in ["core-engine", "native-shims", "graphics", "webview", "plugin-host"] {
+                if seeded.contains(dep) {
+                    spec.depends.insert(dep.into());
+                }
+            }
+            if has_rule("win.winforms_suite") || !cl.ui_frameworks.is_empty() {
+                spec.rules.insert("win.winforms_suite".into());
+                covered_rules.insert("win.winforms_suite".to_string());
+            }
+            if has_rule("win.window") {
+                spec.rules.insert("win.window".into());
+                covered_rules.insert("win.window".to_string());
+            }
+            let note = "Build a native Linux UI shell (Avalonia UI or GTK4 on .NET) wired to the verified CoreCLR engine assemblies and verify screens against Windows UI Automation recordings.".to_string();
+            if !spec.constraints.contains(&note) {
+                spec.constraints.push(note);
+            }
+            seeded.insert("desktop".to_string());
+        }
+    }
+
+    if let Some(items) = findings {
+        for f in items {
+            let Some(rule_id) = f["rule"].as_str() else {
+                continue;
+            };
+            if covered_rules.contains(rule_id) {
+                continue;
+            }
+            let cap = f["capability"].as_str().unwrap_or(rule_id);
+            let task_id = cap.to_ascii_lowercase().replace(' ', "-");
+            let spec = config.tasks.entry(task_id.clone()).or_default();
+            spec.rules.insert(rule_id.to_string());
+            if let Some(art) = f["artifact"].as_str()
+                && !art.is_empty()
+            {
+                spec.files.insert(art.to_string());
+            }
+            if RULES
+                .iter()
+                .any(|r| r.id == rule_id && matches!(r.class, "product decision" | "unknown"))
+            {
+                spec.decisions.insert(rule_id.to_string());
+            }
+            seeded.insert(task_id);
+        }
+    }
+
+    let toml_text = toml::to_string_pretty(&config).context("serialize migration.toml")?;
+    storage::write(Path::new("migration.toml"), toml_text.as_bytes(), true)?;
+
+    fs::create_dir_all(".linux-anything")?;
+    let native_shims = ingest_json
+        .get("dotnet_closure")
+        .and_then(|c| c.get("native_shims"))
+        .cloned()
+        .unwrap_or_else(|| serde_json::json!([]));
+    let seeded_list: Vec<String> = seeded.into_iter().collect();
+    let meta = serde_json::json!({
+        "schema_version": 1,
+        "input": ingest_json["input"],
+        "strategy": ingest_json["strategy"],
+        "native_shims": native_shims,
+        "seeded_tasks": seeded_list,
+    });
+    storage::write(
+        Path::new(".linux-anything/ingest-plan.json"),
+        &serde_json::to_vec_pretty(&meta)?,
+        true,
+    )?;
+
+    Ok(seeded_list)
 }

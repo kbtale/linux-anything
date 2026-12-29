@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod bundles;
+pub mod closure;
 pub mod managed;
 pub mod native;
 pub mod plugins;
@@ -164,6 +165,8 @@ pub struct IngestReport {
     pub opaque: Vec<OpaqueItem>,
     pub warnings: Vec<String>,
     pub provenance: Option<Provenance>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dotnet_closure: Option<closure::DotnetClosureReport>,
 }
 
 fn is_windows_system_dll(name: &str) -> bool {
@@ -220,6 +223,12 @@ fn rule_for_dll(dll: &str) -> Option<&'static rules::Rule> {
         "ws2_32" => rules::lookup("WSAStartup"),
         "winmm" => rules::lookup("waveOutOpen"),
         "mfplat" | "mfreadwrite" => rules::lookup("MFStartup"),
+        "d3d11" => rules::lookup("d3d11.dll"),
+        "dxgi" => rules::lookup("dxgi.dll"),
+        _ if stem.starts_with("d3dcompiler_") => rules::lookup("d3dcompiler_47.dll"),
+        _ if managed::is_versioned_lib(stem, "rlm") => rules::lookup("rlm.dll"),
+        _ if managed::is_versioned_lib(stem, "lmgr") => rules::lookup("lmgr.dll"),
+        _ if stem.starts_with("hasp_windows") => rules::lookup("hasp_windows_x64.dll"),
         _ => rules::lookup(dll),
     }
 }
@@ -439,8 +448,26 @@ fn record_managed_findings(
     ui_traces: &mut Vec<UiTrace>,
     opaque: &mut Vec<OpaqueItem>,
     pending_writes: &mut Vec<PendingWrite>,
+    managed_snapshots: &mut Vec<closure::ManagedSnapshot>,
 ) -> Result<ManagedInfo> {
     let mut mgd = managed::parse_managed(data, pe, ext)?;
+    let mut seen_ref_findings = BTreeSet::new();
+    for r in &mgd.references {
+        if let Some((rule_id, api)) = closure::classify_managed_reference(&r.name)
+            && seen_ref_findings.insert((rule_id, api))
+            && let Some(rule) = rules::RULES.iter().find(|ru| ru.id == rule_id)
+        {
+            findings.push(IngestFinding {
+                artifact: display_rel.to_string(),
+                source: mgd.assembly_name.clone(),
+                line: 0,
+                rule: rule.id.to_string(),
+                api: r.name.clone(),
+                capability: rule.capability.to_string(),
+                recommendation: rule.recommendation.to_string(),
+            });
+        }
+    }
     for imp in &mgd.native_imports {
         incompat.push(IncompatibleDep {
             artifact: display_rel.to_string(),
@@ -473,7 +500,11 @@ fn record_managed_findings(
         } else if api.contains("MessageBox") {
             Some("win.window")
         } else {
-            None
+            let owner = api.rsplit_once('.').map_or(api.as_str(), |(o, _)| o);
+            rules::lookup(api)
+                .or_else(|| rules::lookup(owner))
+                .map(|r| r.id)
+                .or_else(|| closure::classify_managed_reference(owner).map(|(r, _)| r))
         };
         if let Some(rid) = rule_id
             && let Some(rule) = rules::RULES.iter().find(|r| r.id == rid)
@@ -512,6 +543,10 @@ fn record_managed_findings(
         }
     }
     ui_traces.extend(mgd.ui_traces.clone());
+    managed_snapshots.push(closure::ManagedSnapshot {
+        path: display_rel.to_string(),
+        info: mgd.clone(),
+    });
     Ok(mgd)
 }
 
@@ -525,6 +560,7 @@ fn inspect_msi_outcome(
     opaque: &mut Vec<OpaqueItem>,
     warnings: &mut Vec<String>,
     pending_writes: &mut Vec<PendingWrite>,
+    managed_snapshots: &mut Vec<closure::ManagedSnapshot>,
 ) -> MsiInfo {
     for mut item in outcome.opaque {
         item.path = format!("{display_rel}!{}", item.path);
@@ -554,6 +590,7 @@ fn inspect_msi_outcome(
                     ui_traces,
                     opaque,
                     pending_writes,
+                    managed_snapshots,
                 ) {
                     warnings.push(format!("{origin}: managed analysis failed: {e}"));
                 }
@@ -589,6 +626,7 @@ struct IngestCtx {
     opaque: Vec<OpaqueItem>,
     warnings: Vec<String>,
     pending: Vec<PendingWrite>,
+    managed_snapshots: Vec<closure::ManagedSnapshot>,
 }
 
 fn ingest_single_file(
@@ -605,6 +643,7 @@ fn ingest_single_file(
     let opaque = &mut ctx.opaque;
     let warnings = &mut ctx.warnings;
     let pending_writes = &mut ctx.pending;
+    let managed_snapshots = &mut ctx.managed_snapshots;
     let (head_buf, head_len, size) = sniff_file_head(file_path)?;
     let head = &head_buf[..head_len];
     let lower = display_rel.to_ascii_lowercase();
@@ -781,6 +820,7 @@ fn ingest_single_file(
             opaque,
             warnings,
             pending_writes,
+            managed_snapshots,
         );
         opaque.extend(bundle.opaque.clone());
         let entry_points = bundle.entry_points.clone();
@@ -818,6 +858,7 @@ fn ingest_single_file(
             opaque,
             warnings,
             pending_writes,
+            managed_snapshots,
         );
         opaque.extend(bundle.opaque.clone());
         let entry_points = bundle.entry_points.clone();
@@ -853,6 +894,7 @@ fn ingest_single_file(
             opaque,
             warnings,
             pending_writes,
+            managed_snapshots,
         );
         return Ok(Some(ArtifactReport {
             path: display_rel.to_string(),
@@ -885,6 +927,7 @@ fn ingest_single_file(
                 ui_traces,
                 opaque,
                 pending_writes,
+                managed_snapshots,
             )?;
             let entry_points = mgd.entry_point.iter().cloned().collect();
             let kind = if mgd.is_winrt {
@@ -924,6 +967,7 @@ fn ingest_single_file(
                 opaque,
                 warnings,
                 pending_writes,
+                managed_snapshots,
             );
             opaque.extend(bundle.opaque.clone());
             let entry_points = bundle.entry_points.clone();
@@ -960,6 +1004,7 @@ fn ingest_single_file(
                 opaque,
                 warnings,
                 pending_writes,
+                managed_snapshots,
             );
             opaque.extend(bundle.opaque.clone());
             let entry_points = bundle.entry_points.clone();
@@ -996,6 +1041,7 @@ fn ingest_single_file(
                 opaque,
                 warnings,
                 pending_writes,
+                managed_snapshots,
             );
             opaque.extend(bundle.opaque.clone());
             let entry_points = bundle.entry_points.clone();
@@ -1063,6 +1109,7 @@ fn ingest_single_file(
                     opaque,
                     warnings,
                     pending_writes,
+                    managed_snapshots,
                 );
                 opaque.extend(bundle.opaque.clone());
                 let entry_points = bundle.entry_points.clone();
@@ -1150,6 +1197,7 @@ fn ingest_single_file(
             opaque,
             warnings,
             pending_writes,
+            managed_snapshots,
         );
         opaque.extend(bundle.opaque.clone());
         let entry_points = bundle.entry_points.clone();
@@ -1187,6 +1235,7 @@ fn process_bundle_extracted(
     opaque: &mut Vec<OpaqueItem>,
     warnings: &mut Vec<String>,
     pending_writes: &mut Vec<PendingWrite>,
+    managed_snapshots: &mut Vec<closure::ManagedSnapshot>,
 ) {
     for ef in extracted {
         let lower = ef.path.to_ascii_lowercase();
@@ -1208,6 +1257,7 @@ fn process_bundle_extracted(
                         opaque,
                         warnings,
                         pending_writes,
+                        managed_snapshots,
                     );
                 }
                 Err(e) => warnings.push(format!("{nested_origin}: nested MSI parse failed: {e}")),
@@ -1247,6 +1297,7 @@ fn process_bundle_extracted(
                         ui_traces,
                         opaque,
                         pending_writes,
+                        managed_snapshots,
                     ) {
                         warnings.push(format!("{nested_origin}: managed analysis failed: {e}"));
                     }
@@ -1473,6 +1524,7 @@ pub fn ingest_path(
         opaque: Vec::new(),
         warnings: Vec::new(),
         pending: Vec::new(),
+        managed_snapshots: Vec::new(),
     };
 
     if path.is_dir()
@@ -1582,6 +1634,8 @@ pub fn ingest_path(
         None
     };
 
+    let dotnet_closure = closure::build_dotnet_closure(&ctx.managed_snapshots);
+
     Ok(IngestReport {
         schema_version: 1,
         input: path.display().to_string(),
@@ -1594,6 +1648,7 @@ pub fn ingest_path(
         opaque: ctx.opaque,
         warnings: ctx.warnings,
         provenance,
+        dotnet_closure,
     })
 }
 
@@ -1634,6 +1689,15 @@ impl Action {
                         report.opaque.len(),
                         report.strategy
                     );
+                    if let Some(ref cl) = report.dotnet_closure {
+                        println!(
+                            "  .NET closure: {} assemblies ({:.2}% Tier 1 portable) | tiers: {:?} | {} native DLL shims",
+                            cl.total_assemblies,
+                            cl.portable_percent,
+                            cl.tier_counts,
+                            cl.native_shims.len()
+                        );
+                    }
                     for a in &report.artifacts {
                         println!(
                             "  [track {}] {} ({}){}",
