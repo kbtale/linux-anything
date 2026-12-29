@@ -1128,3 +1128,554 @@ fn mcp_ingest_enforces_execution_flag() {
     assert_eq!(rw[1]["result"]["isError"], false);
     assert_eq!(rw[2]["result"]["structuredContent"]["status"], "verified");
 }
+
+fn build_cab(entries: &[(&str, &[u8])]) -> Vec<u8> {
+    use std::io::Cursor;
+    let mut builder = cab::CabinetBuilder::new();
+    let folder = builder.add_folder(cab::CompressionType::MsZip);
+    for (name, _) in entries {
+        folder.add_file(*name);
+    }
+    let mut buf = Cursor::new(Vec::new());
+    let mut writer = builder.build(&mut buf).unwrap();
+    let mut idx = 0usize;
+    while let Some(mut fw) = writer.next_file().unwrap() {
+        fw.write_all(entries[idx].1).unwrap();
+        idx += 1;
+    }
+    writer.finish().unwrap();
+    buf.into_inner()
+}
+
+fn encode_msi_name(name: &str, is_table: bool) -> String {
+    const CHARS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._";
+    let mut out = String::new();
+    if is_table {
+        out.push(char::from_u32(0x4840).unwrap());
+    }
+    let bytes = name.as_bytes();
+    let mut i = 0usize;
+    while i + 1 < bytes.len() {
+        let a = CHARS.iter().position(|&b| b == bytes[i]).unwrap() as u32;
+        let b = CHARS.iter().position(|&b| b == bytes[i + 1]).unwrap() as u32;
+        out.push(char::from_u32(0x3800 + a + (b << 6)).unwrap());
+        i += 2;
+    }
+    if i < bytes.len() {
+        let a = CHARS.iter().position(|&b| b == bytes[i]).unwrap() as u32;
+        out.push(char::from_u32(0x4800 + a).unwrap());
+    }
+    out
+}
+
+fn build_msi_with_cab(cab_bytes: &[u8], file_rows: &[(&str, &str)]) -> Vec<u8> {
+    const SEC: usize = 512;
+    const ENDOF: u32 = 0xFFFF_FFFE;
+    const FREE: u32 = 0xFFFF_FFFF;
+    const FATSEC: u32 = 0xFFFF_FFFD;
+
+    let mut pool_strs: Vec<String> = Vec::new();
+    let mut intern = |s: &str| -> u16 {
+        if let Some(pos) = pool_strs.iter().position(|x| x == s) {
+            return (pos + 1) as u16;
+        }
+        pool_strs.push(s.to_string());
+        pool_strs.len() as u16
+    };
+
+    let s_file_tbl = intern("File");
+    let s_file_col = intern("File");
+    let s_fname_col = intern("FileName");
+    let s_prop_name = intern("ProductName");
+    let s_prop_val = intern("CabAcmeApp");
+
+    let mut row_ids = Vec::new();
+    for (key, fname) in file_rows {
+        row_ids.push((intern(key), intern(fname)));
+    }
+
+    let mut str_data = Vec::new();
+    let mut str_pool = Vec::new();
+    str_pool.extend_from_slice(&1252u16.to_le_bytes());
+    str_pool.extend_from_slice(&0u16.to_le_bytes());
+    for s in &pool_strs {
+        let b = s.as_bytes();
+        str_pool.extend_from_slice(&(b.len() as u16).to_le_bytes());
+        str_pool.extend_from_slice(&1u16.to_le_bytes());
+        str_data.extend_from_slice(b);
+    }
+
+    // _Columns table: 2 rows for table "File": col 1 = "File" (string), col 2 = "FileName" (string)
+    let mut cols_tbl = Vec::new();
+    for tbl in [s_file_tbl, s_file_tbl] {
+        cols_tbl.extend_from_slice(&tbl.to_le_bytes());
+    }
+    for num in [0x8001u16, 0x8002u16] {
+        cols_tbl.extend_from_slice(&num.to_le_bytes());
+    }
+    for cname in [s_file_col, s_fname_col] {
+        cols_tbl.extend_from_slice(&cname.to_le_bytes());
+    }
+    for ty in [0x8800u16, 0x8800u16] {
+        cols_tbl.extend_from_slice(&ty.to_le_bytes());
+    }
+
+    // File table (column-major): all keys, then all file names
+    let mut file_tbl = Vec::new();
+    for (k, _) in &row_ids {
+        file_tbl.extend_from_slice(&k.to_le_bytes());
+    }
+    for (_, f) in &row_ids {
+        file_tbl.extend_from_slice(&f.to_le_bytes());
+    }
+
+    let mut prop_tbl = Vec::new();
+    prop_tbl.extend_from_slice(&s_prop_name.to_le_bytes());
+    prop_tbl.extend_from_slice(&s_prop_val.to_le_bytes());
+
+    let stream_defs: Vec<(String, &[u8])> = vec![
+        (encode_msi_name("_StringPool", true), &str_pool),
+        (encode_msi_name("_StringData", true), &str_data),
+        (encode_msi_name("_Columns", true), &cols_tbl),
+        (encode_msi_name("File", true), &file_tbl),
+        (encode_msi_name("Property", true), &prop_tbl),
+        ("payload.cab".to_string(), cab_bytes),
+    ];
+
+    let mut sectors: Vec<[u8; SEC]> = Vec::new();
+    let mut fat: Vec<u32> = Vec::new();
+    let add_sector = |sectors: &mut Vec<[u8; SEC]>, fat: &mut Vec<u32>, chunk: &[u8]| -> u32 {
+        let idx = sectors.len() as u32;
+        let mut s = [0u8; SEC];
+        let n = chunk.len().min(SEC);
+        s[..n].copy_from_slice(&chunk[..n]);
+        sectors.push(s);
+        fat.push(ENDOF);
+        idx
+    };
+
+    let fat_sec0 = add_sector(&mut sectors, &mut fat, &[]);
+    let dir_sec0 = add_sector(&mut sectors, &mut fat, &[]);
+    let dir_sec1 = add_sector(&mut sectors, &mut fat, &[]);
+    fat[fat_sec0 as usize] = FATSEC;
+    fat[dir_sec0 as usize] = dir_sec1;
+    fat[dir_sec1 as usize] = ENDOF;
+
+    let mut stream_meta = Vec::new();
+    for (name, content) in stream_defs {
+        if content.is_empty() {
+            stream_meta.push((name, ENDOF, 0u32));
+            continue;
+        }
+        let mut first = ENDOF;
+        let mut prev = ENDOF;
+        for chunk in content.chunks(SEC) {
+            let s = add_sector(&mut sectors, &mut fat, chunk);
+            if first == ENDOF {
+                first = s;
+            } else {
+                fat[prev as usize] = s;
+            }
+            prev = s;
+        }
+        stream_meta.push((name, first, content.len() as u32));
+    }
+
+    let make_dir_entry = |name: &str, obj_type: u8, start: u32, size: u32| -> [u8; 128] {
+        let mut e = [0u8; 128];
+        let mut nb = Vec::new();
+        for u in name.encode_utf16() {
+            nb.extend_from_slice(&u.to_le_bytes());
+        }
+        nb.extend_from_slice(&0u16.to_le_bytes());
+        e[..nb.len()].copy_from_slice(&nb);
+        e[64..66].copy_from_slice(&(nb.len() as u16).to_le_bytes());
+        e[66] = obj_type;
+        e[116..120].copy_from_slice(&start.to_le_bytes());
+        e[120..124].copy_from_slice(&size.to_le_bytes());
+        e
+    };
+
+    let mut dbytes = Vec::new();
+    dbytes.extend_from_slice(&make_dir_entry("Root Entry", 5, ENDOF, 0));
+    for (name, start, size) in stream_meta {
+        dbytes.extend_from_slice(&make_dir_entry(&name, 2, start, size));
+    }
+    dbytes.resize(SEC * 2, 0);
+    sectors[dir_sec0 as usize].copy_from_slice(&dbytes[..SEC]);
+    sectors[dir_sec1 as usize].copy_from_slice(&dbytes[SEC..]);
+
+    assert!(
+        fat.len() <= SEC / 4,
+        "test helper supports up to {} sectors",
+        SEC / 4
+    );
+    let mut fat_buf = [0u8; SEC];
+    for i in 0..(SEC / 4) {
+        let v = fat.get(i).copied().unwrap_or(FREE);
+        fat_buf[i * 4..i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+    sectors[fat_sec0 as usize] = fat_buf;
+
+    let mut hdr = [0u8; 512];
+    hdr[0..8].copy_from_slice(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]);
+    hdr[24..26].copy_from_slice(&0x003Eu16.to_le_bytes());
+    hdr[26..28].copy_from_slice(&3u16.to_le_bytes());
+    hdr[28..30].copy_from_slice(&0xFFFEu16.to_le_bytes());
+    hdr[30..32].copy_from_slice(&9u16.to_le_bytes());
+    hdr[32..34].copy_from_slice(&6u16.to_le_bytes());
+    hdr[44..48].copy_from_slice(&1u32.to_le_bytes());
+    hdr[48..52].copy_from_slice(&dir_sec0.to_le_bytes());
+    hdr[56..60].copy_from_slice(&0u32.to_le_bytes());
+    hdr[60..64].copy_from_slice(&ENDOF.to_le_bytes());
+    hdr[68..72].copy_from_slice(&ENDOF.to_le_bytes());
+    for i in 0..109 {
+        let v = if i == 0 { fat_sec0 } else { FREE };
+        hdr[76 + i * 4..76 + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+    }
+
+    let mut out = Vec::with_capacity(512 + sectors.len() * SEC);
+    out.extend_from_slice(&hdr);
+    for s in sectors {
+        out.extend_from_slice(&s);
+    }
+    out
+}
+
+fn build_minimal_pe_with_import(dll: &str, func: &str) -> Vec<u8> {
+    let mut dos = [0u8; 0x80];
+    dos[0..2].copy_from_slice(b"MZ");
+    dos[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+
+    let mut coff = [0u8; 20];
+    coff[0..2].copy_from_slice(&0x8664u16.to_le_bytes());
+    coff[2..4].copy_from_slice(&1u16.to_le_bytes());
+    coff[16..18].copy_from_slice(&0xF0u16.to_le_bytes());
+    coff[18..20].copy_from_slice(&0x2022u16.to_le_bytes());
+
+    let rdata_rva = 0x1000u32;
+    let mut opt = [0u8; 0xF0];
+    opt[0..2].copy_from_slice(&0x20Bu16.to_le_bytes());
+    opt[24..32].copy_from_slice(&0x1_8000_0000u64.to_le_bytes());
+    opt[32..36].copy_from_slice(&0x1000u32.to_le_bytes());
+    opt[36..40].copy_from_slice(&0x200u32.to_le_bytes());
+    opt[68..70].copy_from_slice(&2u16.to_le_bytes());
+    opt[108..112].copy_from_slice(&16u32.to_le_bytes());
+    opt[112 + 8..112 + 12].copy_from_slice(&rdata_rva.to_le_bytes());
+    opt[112 + 12..112 + 16].copy_from_slice(&40u32.to_le_bytes());
+
+    let mut sec = [0u8; 40];
+    sec[0..6].copy_from_slice(b".rdata");
+    sec[8..12].copy_from_slice(&0x200u32.to_le_bytes());
+    sec[12..16].copy_from_slice(&rdata_rva.to_le_bytes());
+    sec[16..20].copy_from_slice(&0x200u32.to_le_bytes());
+    sec[20..24].copy_from_slice(&0x200u32.to_le_bytes());
+    sec[36..40].copy_from_slice(&0x4000_0040u32.to_le_bytes());
+
+    let mut hdr = Vec::with_capacity(0x200);
+    hdr.extend_from_slice(&dos);
+    hdr.extend_from_slice(b"PE\0\0");
+    hdr.extend_from_slice(&coff);
+    hdr.extend_from_slice(&opt);
+    hdr.extend_from_slice(&sec);
+    hdr.resize(0x200, 0);
+
+    let mut rdata = [0u8; 0x200];
+    // Import descriptor at 0x00
+    rdata[0..4].copy_from_slice(&(rdata_rva + 0x40).to_le_bytes());
+    rdata[12..16].copy_from_slice(&(rdata_rva + 0x80).to_le_bytes());
+    rdata[16..20].copy_from_slice(&(rdata_rva + 0x40).to_le_bytes());
+    // ILT/IAT entry at 0x40 pointing to Hint/Name at 0x60
+    rdata[0x40..0x48].copy_from_slice(&(u64::from(rdata_rva + 0x60)).to_le_bytes());
+    // Hint/Name at 0x60
+    rdata[0x62..0x62 + func.len()].copy_from_slice(func.as_bytes());
+    // DLL name at 0x80
+    rdata[0x80..0x80 + dll.len()].copy_from_slice(dll.as_bytes());
+
+    hdr.extend_from_slice(&rdata);
+    hdr
+}
+
+#[test]
+fn large_files_over_256_mib_ingest_without_input_limit() {
+    use std::io::{Seek, SeekFrom};
+    let big_size = 270u64 * 1024 * 1024;
+
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let dat = fs::File::create(root.join("assets.dat")).unwrap();
+        dat.set_len(big_size).unwrap();
+        fs::write(
+            root.join("app.ps1"),
+            "Get-ItemProperty -Path 'HKCU:\\Software\\Acme'\n",
+        )
+        .unwrap();
+        let report = cli(root, &["ingest", "."], 0);
+        assert!(
+            report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["rule"] == "win.registry"),
+            "{report}"
+        );
+    }
+
+    {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let zip_path = root.join("huge.zip");
+        let mut f = fs::File::create(&zip_path).unwrap();
+
+        let huge_name = b"huge.bin";
+        let huge_lfh_off = 0u32;
+        f.write_all(b"PK\x03\x04").unwrap();
+        f.write_all(&20u16.to_le_bytes()).unwrap();
+        f.write_all(&0u16.to_le_bytes()).unwrap();
+        f.write_all(&0u16.to_le_bytes()).unwrap();
+        f.write_all(&0u32.to_le_bytes()).unwrap();
+        f.write_all(&0u32.to_le_bytes()).unwrap();
+        f.write_all(&(big_size as u32).to_le_bytes()).unwrap();
+        f.write_all(&(big_size as u32).to_le_bytes()).unwrap();
+        f.write_all(&(huge_name.len() as u16).to_le_bytes()).unwrap();
+        f.write_all(&0u16.to_le_bytes()).unwrap();
+        f.write_all(huge_name).unwrap();
+
+        let body_start = f.stream_position().unwrap();
+        let body_end = body_start + big_size;
+        f.set_len(body_end).unwrap();
+        f.seek(SeekFrom::Start(body_end)).unwrap();
+
+        let ps_name = b"init.ps1";
+        let ps_data = b"Get-ItemProperty -Path 'HKCU:\\Software\\Acme'\n";
+        let ps_crc = linux_anything::ingest::archive::crc32(ps_data);
+        let ps_lfh_off = f.stream_position().unwrap() as u32;
+        f.write_all(b"PK\x03\x04").unwrap();
+        f.write_all(&20u16.to_le_bytes()).unwrap();
+        f.write_all(&0u16.to_le_bytes()).unwrap();
+        f.write_all(&0u16.to_le_bytes()).unwrap();
+        f.write_all(&0u32.to_le_bytes()).unwrap();
+        f.write_all(&ps_crc.to_le_bytes()).unwrap();
+        f.write_all(&(ps_data.len() as u32).to_le_bytes()).unwrap();
+        f.write_all(&(ps_data.len() as u32).to_le_bytes()).unwrap();
+        f.write_all(&(ps_name.len() as u16).to_le_bytes()).unwrap();
+        f.write_all(&0u16.to_le_bytes()).unwrap();
+        f.write_all(ps_name).unwrap();
+        f.write_all(ps_data).unwrap();
+
+        let cd_start = f.stream_position().unwrap() as u32;
+        let write_cd = |file: &mut fs::File, name: &[u8], crc: u32, size: u32, lfh: u32| {
+            file.write_all(b"PK\x01\x02").unwrap();
+            file.write_all(&20u16.to_le_bytes()).unwrap();
+            file.write_all(&20u16.to_le_bytes()).unwrap();
+            file.write_all(&0u16.to_le_bytes()).unwrap();
+            file.write_all(&0u16.to_le_bytes()).unwrap();
+            file.write_all(&0u32.to_le_bytes()).unwrap();
+            file.write_all(&crc.to_le_bytes()).unwrap();
+            file.write_all(&size.to_le_bytes()).unwrap();
+            file.write_all(&size.to_le_bytes()).unwrap();
+            file.write_all(&(name.len() as u16).to_le_bytes()).unwrap();
+            file.write_all(&0u16.to_le_bytes()).unwrap();
+            file.write_all(&0u16.to_le_bytes()).unwrap();
+            file.write_all(&0u16.to_le_bytes()).unwrap();
+            file.write_all(&0u16.to_le_bytes()).unwrap();
+            file.write_all(&0u32.to_le_bytes()).unwrap();
+            file.write_all(&lfh.to_le_bytes()).unwrap();
+            file.write_all(name).unwrap();
+        };
+        write_cd(&mut f, huge_name, 0, big_size as u32, huge_lfh_off);
+        write_cd(&mut f, ps_name, ps_crc, ps_data.len() as u32, ps_lfh_off);
+        let cd_end = f.stream_position().unwrap() as u32;
+        let cd_size = cd_end - cd_start;
+
+        f.write_all(b"PK\x05\x06").unwrap();
+        f.write_all(&0u16.to_le_bytes()).unwrap();
+        f.write_all(&0u16.to_le_bytes()).unwrap();
+        f.write_all(&2u16.to_le_bytes()).unwrap();
+        f.write_all(&2u16.to_le_bytes()).unwrap();
+        f.write_all(&cd_size.to_le_bytes()).unwrap();
+        f.write_all(&cd_start.to_le_bytes()).unwrap();
+        f.write_all(&0u16.to_le_bytes()).unwrap();
+        f.flush().unwrap();
+        drop(f);
+
+        let report = cli(root, &["ingest", "huge.zip"], 0);
+        assert!(
+            report["findings"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|f| f["rule"] == "win.registry"),
+            "{report}"
+        );
+        let oversized = report["opaque"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["kind"] == "zip-entry-oversized")
+            .unwrap();
+        assert_eq!(oversized["path"], "huge.bin");
+        assert!(
+            oversized["reason"]
+                .as_str()
+                .unwrap()
+                .contains("--max-bytes"),
+            "{oversized}"
+        );
+    }
+}
+
+#[test]
+fn msi_embedded_cab_unpacks_with_file_table_mapping_and_analyzes_payloads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let ps_bytes = b"Get-ItemProperty -Path 'HKCU:\\Software\\Acme'\n";
+    let dll_bytes = build_minimal_pe_with_import("user32.dll", "MessageBoxW");
+    let cab = build_cab(&[("fil_script", ps_bytes), ("fil_native", &dll_bytes)]);
+    let msi = build_msi_with_cab(
+        &cab,
+        &[
+            ("fil_script", "SHORT~1.PS1|setup_helper.ps1"),
+            ("fil_native", "APP~1.DLL|AcmeNative.dll"),
+        ],
+    );
+    fs::write(root.join("installer.msi"), msi).unwrap();
+
+    let unpacked = root.join("unpacked");
+    let report = cli(
+        root,
+        &["ingest", "installer.msi", "--unpack", unpacked.to_str().unwrap()],
+        0,
+    );
+    assert_eq!(report["artifacts"][0]["kind"], "msi");
+    assert!(
+        !report["opaque"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["kind"] == "msi-cab"),
+        "{report}"
+    );
+    assert!(unpacked.join("extracted/setup_helper.ps1").exists());
+    assert!(unpacked.join("extracted/AcmeNative.dll").exists());
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["rule"] == "win.registry"),
+        "{report}"
+    );
+    assert!(
+        report["incompatible_dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["name"] == "user32.dll"),
+        "{report}"
+    );
+
+    let verified = cli(
+        root,
+        &["ingest", "--verify", unpacked.to_str().unwrap()],
+        0,
+    );
+    assert_eq!(verified["status"], "verified");
+    assert_eq!(verified["files_verified"], 2);
+}
+
+#[test]
+fn msi_cab_respects_bounds_and_rejects_traversal() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+
+    let big_payload = vec![b'X'; 4096];
+    let cab_big = build_cab(&[("fil_big", &big_payload)]);
+    let msi_big = build_msi_with_cab(&cab_big, &[("fil_big", "BIG~1.BIN|big.bin")]);
+    fs::write(root.join("big.msi"), msi_big).unwrap();
+
+    let ro = cli(root, &["ingest", "big.msi", "--max-bytes", "512"], 0);
+    assert!(
+        ro["opaque"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|o| o["kind"] == "msi-cab-oversized"),
+        "{ro}"
+    );
+    cli(
+        root,
+        &[
+            "ingest",
+            "big.msi",
+            "--unpack",
+            root.join("out").to_str().unwrap(),
+            "--max-bytes",
+            "512",
+        ],
+        2,
+    );
+
+    let cab_bad = build_cab(&[("../escape.dll", b"evil")]);
+    let msi_bad = build_msi_with_cab(&cab_bad, &[]);
+    fs::write(root.join("bad.msi"), msi_bad).unwrap();
+    cli(root, &["ingest", "bad.msi"], 2);
+}
+
+#[test]
+fn zip_containing_nested_msi_inspects_msi_and_cab_payloads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    let ps_bytes = b"Get-ItemProperty -Path 'HKCU:\\Software\\Nested'\n";
+    let dll_bytes = build_minimal_pe_with_import("user32.dll", "MessageBoxW");
+    let cab = build_cab(&[("fil_ps", ps_bytes), ("fil_dll", &dll_bytes)]);
+    let msi = build_msi_with_cab(
+        &cab,
+        &[
+            ("fil_ps", "N~1.PS1|nested_helper.ps1"),
+            ("fil_dll", "N~1.DLL|NestedNative.dll"),
+        ],
+    );
+    fs::write(root.join("nested.msi"), &msi).unwrap();
+    run_py(
+        r#"
+import sys, zipfile
+from pathlib import Path
+r = Path(sys.argv[1])
+with zipfile.ZipFile(r / "bundle.zip", "w", zipfile.ZIP_DEFLATED) as zf:
+    zf.write(r / "nested.msi", "nested.msi")
+"#,
+        &[root.to_str().unwrap()],
+    );
+
+    let out = root.join("out");
+    let report = cli(
+        root,
+        &["ingest", "bundle.zip", "--unpack", out.to_str().unwrap()],
+        0,
+    );
+    assert!(out.join("extracted/nested.msi").exists());
+    assert!(out.join("extracted/nested_helper.ps1").exists());
+    assert!(out.join("extracted/NestedNative.dll").exists());
+    assert!(
+        report["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|f| f["rule"] == "win.registry"),
+        "{report}"
+    );
+    assert!(
+        report["incompatible_dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|d| d["name"] == "user32.dll"),
+        "{report}"
+    );
+
+    let verified = cli(root, &["ingest", "--verify", out.to_str().unwrap()], 0);
+    assert_eq!(verified["status"], "verified");
+    assert_eq!(verified["files_verified"], 3);
+}

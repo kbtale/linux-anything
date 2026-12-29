@@ -6,7 +6,8 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs::{self, File},
+    io::{BufReader, Cursor, Read, Seek, SeekFrom},
     path::Path,
 };
 
@@ -150,32 +151,37 @@ fn apply_package_json(info: &mut BundleInfo, bytes: &[u8], default_nw: bool) {
     }
 }
 
-pub fn parse_asar(
-    data: &[u8],
+pub fn parse_asar_reader<R: Read + Seek>(
+    mut reader: R,
     source_path: &Path,
     max_files: usize,
     max_bytes: u64,
 ) -> Result<BundleInfo> {
-    ensure!(data.len() >= 16, "truncated ASAR header");
-    let size_pickle_len = u32_le(data, 0)?;
+    let file_len = reader.seek(SeekFrom::End(0))?;
+    ensure!(file_len >= 16, "truncated ASAR header");
+    reader.seek(SeekFrom::Start(0))?;
+    let mut prefix = [0u8; 16];
+    reader.read_exact(&mut prefix)?;
+    let size_pickle_len = u32_le(&prefix, 0)?;
     ensure!(size_pickle_len == 4, "invalid ASAR size pickle header");
-    let header_pickle_size = u32_le(data, 4)? as usize;
-    let header_payload_size = u32_le(data, 8)? as usize;
-    let json_len = u32_le(data, 12)? as usize;
-    let base_offset = 8usize
-        .checked_add(header_pickle_size)
+    let header_pickle_size = u32_le(&prefix, 4)? as usize;
+    let header_payload_size = u32_le(&prefix, 8)? as usize;
+    let json_len = u32_le(&prefix, 12)? as usize;
+    let base_offset = 8u64
+        .checked_add(header_pickle_size as u64)
         .context("ASAR header offset overflow")?;
     ensure!(
         header_pickle_size >= header_payload_size
             && header_payload_size >= json_len.saturating_add(4)
-            && base_offset <= data.len()
+            && base_offset <= file_len
             && header_pickle_size <= 64 * 1024 * 1024,
         "invalid ASAR header bounds"
     );
-    let json_bytes = data
-        .get(16..16 + json_len)
+    let mut json_bytes = vec![0u8; json_len];
+    reader
+        .read_exact(&mut json_bytes)
         .context("truncated ASAR JSON index")?;
-    let root: Value = serde_json::from_slice(json_bytes).context("invalid ASAR JSON index")?;
+    let root: Value = serde_json::from_slice(&json_bytes).context("invalid ASAR JSON index")?;
     ensure!(root["files"].is_object(), "ASAR missing root files object");
 
     let unpacked_dir = {
@@ -236,14 +242,16 @@ pub fn parse_asar(
                         canon.starts_with(uroot),
                         "unpacked ASAR entry escapes directory: {rel}"
                     );
-                    let bytes = fs::read(&canon)?;
+                    let meta_fs = fs::metadata(&canon)?;
+                    let fsize = meta_fs.len();
                     total_bytes = total_bytes
-                        .checked_add(bytes.len() as u64)
+                        .checked_add(fsize)
                         .context("ASAR size overflow")?;
                     ensure!(
                         total_bytes <= max_bytes,
                         "ASAR extracted bytes exceed limit"
                     );
+                    let bytes = fs::read(&canon)?;
                     if rel.eq_ignore_ascii_case("package.json") {
                         apply_package_json(&mut info, &bytes, false);
                     }
@@ -279,18 +287,16 @@ pub fn parse_asar(
                 total_bytes <= max_bytes,
                 "ASAR extracted bytes exceed limit"
             );
-            let start = usize::try_from(
-                (base_offset as u64)
-                    .checked_add(off)
-                    .context("ASAR offset overflow")?,
-            )?;
-            let end = start
-                .checked_add(usize::try_from(size)?)
-                .context("ASAR entry end overflow")?;
-            let bytes = data
-                .get(start..end)
-                .with_context(|| format!("truncated ASAR entry {rel}"))?
-                .to_vec();
+            let start = base_offset
+                .checked_add(off)
+                .context("ASAR offset overflow")?;
+            let end = start.checked_add(size).context("ASAR entry end overflow")?;
+            ensure!(end <= file_len, "truncated ASAR entry {rel}");
+            reader.seek(SeekFrom::Start(start))?;
+            let mut bytes = vec![0u8; usize::try_from(size)?];
+            reader
+                .read_exact(&mut bytes)
+                .with_context(|| format!("truncated ASAR entry {rel}"))?;
             if rel.eq_ignore_ascii_case("package.json") {
                 apply_package_json(&mut info, &bytes, false);
             }
@@ -302,13 +308,29 @@ pub fn parse_asar(
     Ok(info)
 }
 
-pub fn parse_nw_zip(
-    data: &[u8],
-    format_name: &str,
+pub fn parse_asar_file(
+    source_path: &Path,
     max_files: usize,
     max_bytes: u64,
 ) -> Result<BundleInfo> {
-    let entries = archive::parse_zip(data, max_files, max_bytes)?;
+    let file = File::open(source_path).with_context(|| format!("open {}", source_path.display()))?;
+    parse_asar_reader(BufReader::new(file), source_path, max_files, max_bytes)
+}
+
+pub fn parse_asar(
+    data: &[u8],
+    source_path: &Path,
+    max_files: usize,
+    max_bytes: u64,
+) -> Result<BundleInfo> {
+    parse_asar_reader(Cursor::new(data), source_path, max_files, max_bytes)
+}
+
+pub fn parse_nw_zip_entries(
+    entries: Vec<archive::ZipEntry>,
+    format_name: &str,
+    max_bytes: u64,
+) -> Result<BundleInfo> {
     let mut info = BundleInfo {
         format: format_name.into(),
         name: None,
@@ -326,6 +348,19 @@ pub fn parse_nw_zip(
     };
     for e in entries {
         if e.is_dir {
+            continue;
+        }
+        if e.oversized {
+            info.opaque.push(OpaqueItem {
+                path: e.path,
+                kind: "zip-entry-oversized".into(),
+                reason: format!(
+                    "ZIP entry uncompressed size ({} bytes) exceeds --max-bytes ({max_bytes}); re-run with --max-bytes {} to inspect or unpack",
+                    e.uncompressed_size, e.uncompressed_size
+                ),
+                size: e.uncompressed_size,
+                sha256: None,
+            });
             continue;
         }
         if e.encrypted {
@@ -358,8 +393,17 @@ pub fn parse_nw_zip(
     Ok(info)
 }
 
-pub fn parse_pyz_zipapp(data: &[u8], max_files: usize, max_bytes: u64) -> Result<BundleInfo> {
+pub fn parse_nw_zip(
+    data: &[u8],
+    format_name: &str,
+    max_files: usize,
+    max_bytes: u64,
+) -> Result<BundleInfo> {
     let entries = archive::parse_zip(data, max_files, max_bytes)?;
+    parse_nw_zip_entries(entries, format_name, max_bytes)
+}
+
+pub fn parse_pyz_zipapp_entries(entries: Vec<archive::ZipEntry>) -> Result<BundleInfo> {
     let mut info = BundleInfo {
         format: "python-zipapp".into(),
         name: None,
@@ -400,6 +444,11 @@ pub fn parse_pyz_zipapp(data: &[u8], max_files: usize, max_bytes: u64) -> Result
         }
     }
     Ok(info)
+}
+
+pub fn parse_pyz_zipapp(data: &[u8], max_files: usize, max_bytes: u64) -> Result<BundleInfo> {
+    let entries = archive::parse_zip(data, max_files, max_bytes)?;
+    parse_pyz_zipapp_entries(entries)
 }
 
 fn parse_manifest_mf(raw: &[u8]) -> BTreeMap<String, String> {
@@ -504,8 +553,7 @@ fn parse_java_class(data: &[u8]) -> Option<(u16, Vec<String>)> {
     Some((major, hits.into_iter().collect()))
 }
 
-pub fn parse_jar(data: &[u8], max_files: usize, max_bytes: u64) -> Result<BundleInfo> {
-    let entries = archive::parse_zip(data, max_files, max_bytes)?;
+pub fn parse_jar_entries(entries: Vec<archive::ZipEntry>) -> Result<BundleInfo> {
     let mut info = BundleInfo {
         format: "jar".into(),
         name: None,
@@ -583,6 +631,11 @@ pub fn parse_jar(data: &[u8], max_files: usize, max_bytes: u64) -> Result<Bundle
     }
     info.java_native_refs = native_refs.into_iter().collect();
     Ok(info)
+}
+
+pub fn parse_jar(data: &[u8], max_files: usize, max_bytes: u64) -> Result<BundleInfo> {
+    let entries = archive::parse_zip(data, max_files, max_bytes)?;
+    parse_jar_entries(entries)
 }
 
 const PYI_MAGIC: &[u8; 8] = b"MEI\x0c\x0b\x0a\x0b\x0e";
