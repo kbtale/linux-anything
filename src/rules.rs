@@ -784,6 +784,43 @@ pub static RULES: &[Rule] = &[
         "sane_open",
         "udev_new"
     ),
+    rule!(
+        "win.webview",
+        "windows",
+        "webview",
+        "subsystem replacement",
+        "Replace CefSharp, WebView2 and WPF WebBrowser with WebKitGTK (webkit2gtk-4.1) or Linux CEF, preserving cookie persistence, OAuth redirects, JS evaluation and offscreen HTML capture.",
+        "CefSharp",
+        "CefSharp.Wpf",
+        "CefSharp.OffScreen",
+        "CefSettings",
+        "Cef.Initialize",
+        "Cef.Shutdown",
+        "ChromiumWebBrowser",
+        "Microsoft.Web.WebView2",
+        "CoreWebView2",
+        "WebView2",
+        "WebView2Loader.dll",
+        "libcef.dll",
+        "System.Windows.Controls.WebBrowser"
+    ),
+    rule!(
+        "win.plugin_host",
+        "windows",
+        "plugins",
+        "subsystem replacement",
+        "Audit third-party plugins with 'linux-anything plugins-audit' to classify pure-IL vs native plugins and extract the minimal SDK ABI surface, then host compatible plugins out-of-process on Linux CoreCLR over JSON-RPC.",
+        "Assembly.LoadFrom",
+        "Assembly.LoadFile",
+        "AssemblyLoadContext",
+        "CompositionContainer",
+        "DirectoryCatalog",
+        "Playnite.SDK",
+        "IPlayniteAPI",
+        "LibraryPlugin",
+        "MetadataPlugin",
+        "GenericPlugin"
+    ),
 ];
 pub fn lookup(api: &str) -> Option<&'static Rule> {
     RULES.iter().find(|r| r.apis.contains(&api))

@@ -52,6 +52,19 @@ pub struct ManagedResource {
     pub data: Option<Vec<u8>>,
 }
 
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ExternalTypeRef {
+    pub assembly: String,
+    pub full_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ExternalMemberRef {
+    pub assembly: String,
+    pub owner_type: String,
+    pub member: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ManagedInfo {
     pub assembly_name: String,
@@ -67,6 +80,9 @@ pub struct ManagedInfo {
     pub native_imports: Vec<NativeImport>,
     pub winrt_types: Vec<String>,
     pub os_api_calls: Vec<String>,
+    pub defined_types: Vec<String>,
+    pub external_types: Vec<ExternalTypeRef>,
+    pub external_members: Vec<ExternalMemberRef>,
     pub ui_bindings: Vec<UiBinding>,
     pub ui_traces: Vec<UiTrace>,
     pub resources: Vec<ManagedResource>,
@@ -214,6 +230,8 @@ impl TypeDefRow {
 }
 
 struct TypeRefRow {
+    scope_tag: u32,
+    scope_row: u32,
     namespace: String,
     name: String,
 }
@@ -871,6 +889,7 @@ pub fn parse_managed(data: &[u8], pe: &PeInfo, ext: &str) -> Result<ManagedInfo>
     let tr_step = row_size(0x01);
     for i in 0..rows[0x01] as usize {
         let p = offsets[0x01] + i * tr_step;
+        let raw_scope = read_idx(tbl_stream, p, resolution_scope)?;
         let name = cstr(
             strings_heap,
             read_idx(tbl_stream, p + resolution_scope, str_w)? as usize,
@@ -880,6 +899,8 @@ pub fn parse_managed(data: &[u8], pe: &PeInfo, ext: &str) -> Result<ManagedInfo>
             read_idx(tbl_stream, p + resolution_scope + str_w, str_w)? as usize,
         );
         type_refs.push(TypeRefRow {
+            scope_tag: raw_scope & 0x03,
+            scope_row: raw_scope >> 2,
             namespace: ns,
             name,
         });
@@ -1031,6 +1052,87 @@ pub fn parse_managed(data: &[u8], pe: &PeInfo, ext: &str) -> Result<ManagedInfo>
             version: format!("{maj}.{min}.{bld}.{rev}"),
         });
     }
+
+    fn resolve_typeref_assembly(
+        type_refs: &[TypeRefRow],
+        references: &[AssemblyRef],
+        idx: usize,
+        depth: u8,
+    ) -> Option<String> {
+        if depth >= 8 {
+            return None;
+        }
+        let tr = type_refs.get(idx)?;
+        match tr.scope_tag {
+            2 => {
+                let row = tr.scope_row.checked_sub(1)? as usize;
+                references.get(row).map(|a| a.name.clone())
+            }
+            3 => {
+                let row = tr.scope_row.checked_sub(1)? as usize;
+                resolve_typeref_assembly(type_refs, references, row, depth + 1)
+            }
+            _ => None,
+        }
+    }
+
+    fn resolve_typeref_full_name(type_refs: &[TypeRefRow], idx: usize, depth: u8) -> String {
+        let Some(tr) = type_refs.get(idx) else {
+            return String::new();
+        };
+        if depth < 8 && tr.scope_tag == 3 && tr.scope_row > 0 {
+            let parent = resolve_typeref_full_name(
+                type_refs,
+                tr.scope_row.saturating_sub(1) as usize,
+                depth + 1,
+            );
+            if !parent.is_empty() {
+                return format!("{parent}+{}", tr.name);
+            }
+        }
+        tr.full_name()
+    }
+
+    let mut external_types_set = BTreeSet::new();
+    let mut resolved_tr: Vec<Option<(String, String)>> = Vec::with_capacity(type_refs.len());
+    for i in 0..type_refs.len() {
+        let full_name = resolve_typeref_full_name(&type_refs, i, 0);
+        if let Some(asm) = resolve_typeref_assembly(&type_refs, &references, i, 0)
+            && !full_name.is_empty()
+        {
+            external_types_set.insert(ExternalTypeRef {
+                assembly: asm.clone(),
+                full_name: full_name.clone(),
+            });
+            resolved_tr.push(Some((asm, full_name)));
+        } else {
+            resolved_tr.push(None);
+        }
+    }
+
+    let mut external_members_set = BTreeSet::new();
+    for mr in &member_refs {
+        if mr.parent_tag == 1
+            && mr.parent_row > 0
+            && !mr.name.is_empty()
+            && let Some(Some((asm, owner))) =
+                resolved_tr.get(mr.parent_row.saturating_sub(1) as usize)
+        {
+            external_members_set.insert(ExternalMemberRef {
+                assembly: asm.clone(),
+                owner_type: owner.clone(),
+                member: mr.name.clone(),
+            });
+        }
+    }
+
+    let defined_types: Vec<String> = type_defs
+        .iter()
+        .map(TypeDefRow::full_name)
+        .filter(|n| !n.is_empty() && n != "<Module>" && !n.starts_with('<'))
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
 
     let mut target_framework = None;
     let ca_step = row_size(0x0C);
@@ -1402,6 +1504,9 @@ pub fn parse_managed(data: &[u8], pe: &PeInfo, ext: &str) -> Result<ManagedInfo>
         native_imports,
         winrt_types,
         os_api_calls: os_calls_set.into_iter().collect(),
+        defined_types,
+        external_types: external_types_set.into_iter().collect(),
+        external_members: external_members_set.into_iter().collect(),
         ui_bindings,
         ui_traces,
         resources,

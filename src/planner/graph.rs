@@ -30,6 +30,8 @@ struct Spec {
     decisions: Set<String>,
     editable: Set<String>,
     constraints: Vec<String>,
+    plugins_dir: Option<String>,
+    min_plugins_loaded: Option<usize>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -117,6 +119,10 @@ pub struct Task {
     pub verification_commands: Vec<String>,
     pub stale: Option<String>,
     pub note: Option<String>,
+    #[serde(skip)]
+    pub plugins_dir: Option<String>,
+    #[serde(skip)]
+    pub min_plugins_loaded: usize,
     #[serde(skip)]
     pub fingerprint: String,
 }
@@ -344,6 +350,8 @@ pub fn build(state: &StateFile) -> Result<Plan> {
             scenarios: local.iter().map(|c| c.id.clone()).collect(),
             locations: locations.remove(name).unwrap_or_default(),
             note: state.notes.get(name).cloned(),
+            plugins_dir: spec.plugins_dir.clone(),
+            min_plugins_loaded: spec.min_plugins_loaded.unwrap_or(1),
             ..Task::default()
         };
         let mut hashes = Map::new();
@@ -570,7 +578,90 @@ pub fn snapshot() -> Result<Map> {
         .collect())
 }
 
+fn enforce_no_production_stubs(root: &Path) -> Result<()> {
+    let findings = crate::qualify::stubs::scan_project(root)?;
+    if findings.is_empty() {
+        return Ok(());
+    }
+    let preview: Vec<String> = findings
+        .iter()
+        .take(5)
+        .map(|f| format!("{}:{} [{}] {}", f.file, f.line, f.kind, f.symbol))
+        .collect();
+    bail!(
+        "production stubs or silent no-op shims detected ({}): {}",
+        findings.len(),
+        preview.join(", ")
+    );
+}
+
+fn enforce_plugin_proof(task: &Task) -> Result<()> {
+    let Some(dir_raw) = task.plugins_dir.as_deref() else {
+        return Ok(());
+    };
+    let proof_path = Path::new(".linux-anything/plugins-verification.json");
+    ensure!(
+        proof_path.is_file(),
+        "missing plugin host verification receipt .linux-anything/plugins-verification.json; run linux-anything plugins-audit {dir_raw} --verify-host <cmd> --save-proof .linux-anything/plugins-verification.json"
+    );
+    let raw = fs::read(proof_path).context("read plugin verification receipt")?;
+    let proof: crate::ingest::plugins::PluginHostVerification =
+        serde_json::from_slice(&raw).context("parse plugin verification receipt")?;
+    ensure!(
+        proof.passed && proof.loaded_count >= task.min_plugins_loaded,
+        "plugin host verification failed for {}: {}/{} loaded (min {})",
+        task.id,
+        proof.loaded_count,
+        proof.total_tested,
+        task.min_plugins_loaded
+    );
+    let dir = Path::new(dir_raw);
+    ensure!(
+        dir.is_dir(),
+        "plugins_dir '{}' for task {} does not exist",
+        dir_raw,
+        task.id
+    );
+    let mut expected_plugins = 0usize;
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let ext = p
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if !matches!(ext.as_str(), "pext" | "zip" | "nupkg" | "dll") {
+            continue;
+        }
+        expected_plugins += 1;
+        let fname = entry.file_name().to_string_lossy().into_owned();
+        let actual_sha = file_hash(&p)?;
+        let Some(rec) = proof.results.iter().find(|r| r.package == fname) else {
+            bail!(
+                "plugin '{fname}' in '{dir_raw}' is missing from .linux-anything/plugins-verification.json; re-run plugins-audit --verify-host"
+            );
+        };
+        ensure!(
+            rec.sha256 == actual_sha,
+            "plugin '{fname}' changed since plugin host verification (stale receipt); re-run plugins-audit --verify-host"
+        );
+    }
+    ensure!(
+        expected_plugins > 0,
+        "plugins_dir '{}' contains no plugin packages (.pext/.zip/.nupkg/.dll)",
+        dir_raw
+    );
+    Ok(())
+}
+
 pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
+    if e.scope.is_none() || StateFile::enabled()? {
+        enforce_no_production_stubs(Path::new("."))?;
+    }
     if !StateFile::enabled()? {
         ensure!(
             e.task_inputs.is_empty(),
@@ -595,6 +686,22 @@ pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
         if e.scope.is_some() && !e.cases.iter().any(|c| c.capability == task.id) {
             continue;
         }
+        if let Ok(Some(domain)) = subsystem::resolve_domain(&task.id, None, &task.rules)
+            && matches!(
+                domain,
+                subsystem::BoundaryDomain::WebView | subsystem::BoundaryDomain::PluginHost
+            )
+        {
+            ensure!(
+                e.cases.iter().any(|c| c.capability == task.id
+                    && c.required
+                    && e.observations.contains_key(&c.id)),
+                "missing required {} scenario evidence for {}",
+                domain.as_str(),
+                task.id
+            );
+        }
+        enforce_plugin_proof(task)?;
         ensure!(
             e.task_inputs.get(&task.id) == Some(&task.fingerprint),
             "stale inputs for {}. Replay again",

@@ -1,4 +1,5 @@
 pub mod guard;
+pub mod stubs;
 pub mod vault;
 
 use anyhow::Result;
@@ -21,6 +22,13 @@ pub enum Action {
 pub enum QualifyCmd {
     #[command(about = "Scan a project for misleading instructions, hidden Unicode and symlink escapes")]
     Scan {
+        #[arg(long, default_value = ".")]
+        project: PathBuf,
+        #[arg(long)]
+        fail_on_findings: bool,
+    },
+    #[command(about = "Scan production source files for stub types, NotImplemented throws and silent no-op classes")]
+    Stubs {
         #[arg(long, default_value = ".")]
         project: PathBuf,
         #[arg(long)]
@@ -119,6 +127,36 @@ impl Action {
                     }
                 }
                 if *fail_on_findings && !notices.is_empty() {
+                    Ok(ExitCode::from(1))
+                } else {
+                    Ok(ExitCode::SUCCESS)
+                }
+            }
+            QualifyCmd::Stubs {
+                project,
+                fail_on_findings,
+            } => {
+                let findings = stubs::scan_project(project)?;
+                let payload = json!({
+                    "schema_version": 1,
+                    "project": project.to_string_lossy(),
+                    "stub_count": findings.len(),
+                    "findings": findings,
+                });
+                if json_out {
+                    println!("{}", serde_json::to_string_pretty(&payload)?);
+                } else if findings.is_empty() {
+                    println!("qualify stubs clean: 0 stub or silent no-op findings");
+                } else {
+                    println!("qualify stubs found {} findings:", findings.len());
+                    for f in &findings {
+                        println!(
+                            "  {}:{} [{}] {}: {}",
+                            f.file, f.line, f.kind, f.symbol, f.detail
+                        );
+                    }
+                }
+                if *fail_on_findings && !findings.is_empty() {
                     Ok(ExitCode::from(1))
                 } else {
                     Ok(ExitCode::SUCCESS)
