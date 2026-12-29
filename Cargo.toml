@@ -54,6 +54,7 @@ tree-sitter-go = "0.23"
 tree-sitter-objc = "3"
 json5 = "1"
 glob = "0.3"
+cab = "0.6"
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 cpal = "0.18.2"

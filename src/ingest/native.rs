@@ -1,9 +1,12 @@
+use super::{archive::safe_rel_path, bundles::OpaqueItem};
 use crate::behavior::model::digest;
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    io::{Cursor, Read, Seek, SeekFrom},
     path::Path,
 };
 
@@ -785,8 +788,10 @@ pub fn parse_pe_exports(data: &[u8], pe: &PeInfo) -> BTreeMap<String, u64> {
 #[derive(Debug, Clone, Serialize)]
 pub struct MsiCab {
     pub name: String,
-    pub size: usize,
+    pub size: u64,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -800,11 +805,45 @@ pub struct MsiInfo {
     pub custom_actions: Vec<String>,
     pub binaries: Vec<String>,
     pub embedded_cabs: Vec<MsiCab>,
+    #[serde(skip)]
+    pub file_map: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MsiExtractedFile {
+    pub cab_name: String,
+    pub cab_entry: String,
+    pub path: String,
+    pub data: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MsiCabinetOutcome {
+    pub info: MsiInfo,
+    pub extracted: Vec<MsiExtractedFile>,
+    pub opaque: Vec<OpaqueItem>,
 }
 
 const CFBF_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const ENDOFCHAIN: u32 = 0xFFFF_FFFE;
 const FREESECT: u32 = 0xFFFF_FFFF;
+const CAB_MAX_RATIO: u64 = 100;
+const CAB_RATIO_THRESHOLD: u64 = 4096;
+
+pub fn stream_sha256<R: Read>(reader: &mut R) -> Result<(String, u64)> {
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    let mut total = 0u64;
+    loop {
+        let n = reader.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+        total = total.checked_add(n as u64).context("stream size overflow")?;
+    }
+    Ok((format!("{:x}", hasher.finalize()), total))
+}
 
 fn msi_b64_char(v: u32) -> char {
     match v {
@@ -836,29 +875,115 @@ fn decode_msi_name(raw: &str) -> (String, bool) {
     (out, is_table)
 }
 
-fn read_chain(
-    data: &[u8],
+fn collect_chain(
+    fat: &[u32],
+    start: u32,
+    max_sectors: Option<usize>,
+) -> Result<Vec<u32>> {
+    let mut sectors = Vec::new();
+    let mut cur = start;
+    let mut seen = BTreeSet::new();
+    while cur != ENDOFCHAIN && cur != FREESECT {
+        ensure!(seen.insert(cur), "cyclic CFBF sector chain");
+        if let Some(limit) = max_sectors {
+            ensure!(sectors.len() < limit, "CFBF stream exceeds limit");
+        }
+        let idx = usize::try_from(cur)?;
+        sectors.push(cur);
+        cur = *fat.get(idx).context("CFBF FAT index out of bounds")?;
+    }
+    Ok(sectors)
+}
+
+struct CfbStreamReader<'a, R: Read + Seek> {
+    reader: &'a mut R,
+    sectors: Vec<u32>,
+    sector_size: usize,
+    size: u64,
+    pos: u64,
+}
+
+impl<'a, R: Read + Seek> CfbStreamReader<'a, R> {
+    fn new(reader: &'a mut R, sectors: Vec<u32>, sector_size: usize, size: u64) -> Self {
+        Self {
+            reader,
+            sectors,
+            sector_size,
+            size,
+            pos: 0,
+        }
+    }
+}
+
+impl<R: Read + Seek> Read for CfbStreamReader<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        if buf.is_empty() || self.pos >= self.size {
+            return Ok(0);
+        }
+        let sec_size_u64 = self.sector_size as u64;
+        let sec_idx = (self.pos / sec_size_u64) as usize;
+        let sec_off = (self.pos % sec_size_u64) as usize;
+        let Some(&sec) = self.sectors.get(sec_idx) else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::UnexpectedEof,
+                "truncated CFBF sector chain",
+            ));
+        };
+        let abs = ((sec as u64) + 1)
+            .checked_mul(sec_size_u64)
+            .and_then(|v| v.checked_add(sec_off as u64))
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "CFBF sector offset overflow",
+                )
+            })?;
+        self.reader.seek(SeekFrom::Start(abs))?;
+        let remaining_in_sector = self.sector_size - sec_off;
+        let remaining_in_stream = (self.size - self.pos) as usize;
+        let to_read = buf.len().min(remaining_in_sector).min(remaining_in_stream);
+        let n = self.reader.read(&mut buf[..to_read])?;
+        self.pos += n as u64;
+        Ok(n)
+    }
+}
+
+impl<R: Read + Seek> Seek for CfbStreamReader<'_, R> {
+    fn seek(&mut self, style: SeekFrom) -> std::io::Result<u64> {
+        let base: i128 = match style {
+            SeekFrom::Start(n) => {
+                self.pos = n;
+                return Ok(self.pos);
+            }
+            SeekFrom::End(n) => self.size as i128 + n as i128,
+            SeekFrom::Current(n) => self.pos as i128 + n as i128,
+        };
+        if base < 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "invalid seek to a negative position",
+            ));
+        }
+        self.pos = base as u64;
+        Ok(self.pos)
+    }
+}
+
+fn read_chain_bounded<R: Read + Seek>(
+    reader: &mut R,
     fat: &[u32],
     start: u32,
     sector_size: usize,
     max_len: usize,
 ) -> Result<Vec<u8>> {
-    let mut out = Vec::new();
-    let mut cur = start;
-    let mut seen = BTreeSet::new();
-    while cur != ENDOFCHAIN && cur != FREESECT {
-        ensure!(seen.insert(cur), "cyclic CFBF sector chain");
-        let idx = usize::try_from(cur)?;
-        let off = (idx + 1)
-            .checked_mul(sector_size)
-            .context("CFBF sector offset overflow")?;
-        let chunk = data
-            .get(off..off + sector_size)
-            .context("truncated CFBF sector")?;
-        out.extend_from_slice(chunk);
-        ensure!(out.len() <= max_len, "CFBF stream exceeds limit");
-        cur = *fat.get(idx).context("CFBF FAT index out of bounds")?;
-    }
+    let max_sectors = max_len.div_ceil(sector_size).max(1);
+    let sectors = collect_chain(fat, start, Some(max_sectors))?;
+    let total = (sectors.len() as u64).saturating_mul(sector_size as u64);
+    let cap = total.min(max_len as u64);
+    let mut sr = CfbStreamReader::new(reader, sectors, sector_size, total);
+    let mut out = Vec::with_capacity(usize::try_from(cap)?);
+    let mut take = (&mut sr).take(max_len as u64);
+    take.read_to_end(&mut out)?;
     Ok(out)
 }
 
@@ -993,69 +1118,246 @@ fn read_str_ref(raw: &[u8], off: usize, ref_size: usize, pool: &[String]) -> Opt
     pool.get(idx).cloned()
 }
 
-pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
-    ensure!(
-        data.len() >= 512 && data[0..8] == CFBF_MAGIC,
-        "expected OLE2/CFBF MSI file"
-    );
-    let sector_shift = u16_le(data, 30)?;
+#[allow(clippy::too_many_arguments)]
+fn unpack_cab_stream<R: Read + Seek>(
+    cab_reader: R,
+    cab_meta: &mut MsiCab,
+    file_map: &BTreeMap<String, String>,
+    max_files: usize,
+    max_bytes: u64,
+    strict_limits: bool,
+    extracted: &mut Vec<MsiExtractedFile>,
+    opaque: &mut Vec<OpaqueItem>,
+    used_names: &mut BTreeSet<String>,
+    total_files: &mut usize,
+    total_bytes: &mut u64,
+) -> Result<()> {
+    let mut cabinet = match cab::Cabinet::new(cab_reader) {
+        Ok(c) => c,
+        Err(err) => {
+            opaque.push(OpaqueItem {
+                path: cab_meta.name.clone(),
+                kind: "msi-cab".into(),
+                reason: format!(
+                    "embedded Microsoft Cabinet archive inside MSI could not be unpacked ({err}); extract externally with msiextract or 7z to inspect payloads"
+                ),
+                size: cab_meta.size,
+                sha256: Some(cab_meta.sha256.clone()),
+            });
+            return Ok(());
+        }
+    };
+
+    let mut cab_entries: Vec<(String, u64)> = Vec::new();
+    let mut declared_total = 0u64;
+    for folder in cabinet.folder_entries() {
+        for file in folder.file_entries() {
+            let name = file.name().to_string();
+            let size = u64::from(file.uncompressed_size());
+            declared_total = declared_total.saturating_add(size);
+            cab_entries.push((name, size));
+        }
+    }
+
+    if cab_entries.is_empty() {
+        opaque.push(OpaqueItem {
+            path: cab_meta.name.clone(),
+            kind: "msi-cab".into(),
+            reason: "embedded Microsoft Cabinet archive inside MSI contains no unpackable entries; extract externally with msiextract or 7z to inspect payloads".into(),
+            size: cab_meta.size,
+            sha256: Some(cab_meta.sha256.clone()),
+        });
+        return Ok(());
+    }
+
+    if declared_total > CAB_RATIO_THRESHOLD
+        && cab_meta.size > 0
+        && declared_total / cab_meta.size > CAB_MAX_RATIO
+    {
+        bail!(
+            "MSI CAB {} exceeds compression ratio limit",
+            cab_meta.name
+        );
+    }
+
+    for (raw_name, declared_size) in cab_entries {
+        let safe_raw = safe_rel_path(&raw_name)?;
+        let mapped_raw = file_map.get(&raw_name).map(String::as_str).unwrap_or(&safe_raw);
+        let mapped_safe = safe_rel_path(mapped_raw)?;
+        let final_name = if used_names.insert(mapped_safe.to_ascii_lowercase()) {
+            mapped_safe.clone()
+        } else {
+            let alt = format!("{}_{}", safe_raw.replace('/', "_"), mapped_safe);
+            let alt_safe = safe_rel_path(&alt)?;
+            used_names.insert(alt_safe.to_ascii_lowercase());
+            alt_safe
+        };
+
+        if *total_files >= max_files {
+            if strict_limits {
+                bail!("MSI CAB extracted file count exceeds --max-files ({max_files})");
+            }
+            opaque.push(OpaqueItem {
+                path: format!("{}!{final_name}", cab_meta.name),
+                kind: "msi-cab-truncated".into(),
+                reason: format!(
+                    "MSI CAB entry skipped because extracted file count reached --max-files ({max_files}); re-run with a higher --max-files to inspect"
+                ),
+                size: declared_size,
+                sha256: None,
+            });
+            continue;
+        }
+
+        let remaining = max_bytes.saturating_sub(*total_bytes);
+        if declared_size > remaining || declared_size > max_bytes {
+            if strict_limits {
+                bail!(
+                    "MSI CAB entry {final_name} ({declared_size} bytes) exceeds --max-bytes ({max_bytes})"
+                );
+            }
+            opaque.push(OpaqueItem {
+                path: format!("{}!{final_name}", cab_meta.name),
+                kind: "msi-cab-oversized".into(),
+                reason: format!(
+                    "MSI CAB entry size ({declared_size} bytes) exceeds remaining --max-bytes ({max_bytes}); re-run with --max-bytes {} to inspect or unpack",
+                    total_bytes.saturating_add(declared_size)
+                ),
+                size: declared_size,
+                sha256: None,
+            });
+            continue;
+        }
+
+        let mut reader = match cabinet.read_file(&raw_name) {
+            Ok(r) => r,
+            Err(err) => {
+                opaque.push(OpaqueItem {
+                    path: format!("{}!{final_name}", cab_meta.name),
+                    kind: "msi-cab".into(),
+                    reason: format!(
+                        "failed to decompress MSI CAB entry {raw_name} ({err}); extract externally with msiextract or 7z"
+                    ),
+                    size: declared_size,
+                    sha256: None,
+                });
+                continue;
+            }
+        };
+        let mut data = Vec::with_capacity(usize::try_from(declared_size.min(1024 * 1024)).unwrap_or(0));
+        let limit = remaining.saturating_add(1);
+        (&mut reader)
+            .take(limit)
+            .read_to_end(&mut data)
+            .with_context(|| format!("read MSI CAB entry {raw_name}"))?;
+        if data.len() as u64 > remaining {
+            if strict_limits {
+                bail!("MSI CAB extracted bytes exceed --max-bytes ({max_bytes})");
+            }
+            opaque.push(OpaqueItem {
+                path: format!("{}!{final_name}", cab_meta.name),
+                kind: "msi-cab-oversized".into(),
+                reason: format!(
+                    "MSI CAB entry exceeded remaining --max-bytes ({max_bytes}); re-run with a higher --max-bytes to inspect or unpack"
+                ),
+                size: declared_size,
+                sha256: None,
+            });
+            continue;
+        }
+
+        *total_files += 1;
+        *total_bytes = total_bytes
+            .checked_add(data.len() as u64)
+            .context("MSI CAB extracted size overflow")?;
+        cab_meta.files.push(final_name.clone());
+        extracted.push(MsiExtractedFile {
+            cab_name: cab_meta.name.clone(),
+            cab_entry: raw_name,
+            path: final_name,
+            data,
+        });
+    }
+    Ok(())
+}
+
+pub fn parse_msi_reader<R: Read + Seek>(
+    reader: &mut R,
+    max_files: usize,
+    max_bytes: u64,
+    strict_limits: bool,
+) -> Result<MsiCabinetOutcome> {
+    let file_len = reader.seek(SeekFrom::End(0))?;
+    ensure!(file_len >= 512, "expected OLE2/CFBF MSI file");
+    reader.seek(SeekFrom::Start(0))?;
+    let mut header = [0u8; 512];
+    reader.read_exact(&mut header)?;
+    ensure!(header[0..8] == CFBF_MAGIC, "expected OLE2/CFBF MSI file");
+
+    let sector_shift = u16_le(&header, 30)?;
     ensure!(
         sector_shift == 9 || sector_shift == 12,
         "unsupported CFBF sector shift {sector_shift}"
     );
     let sector_size = 1usize << sector_shift;
-    let mini_shift = u16_le(data, 32)?;
+    let mini_shift = u16_le(&header, 32)?;
     ensure!(mini_shift == 6, "unsupported CFBF mini-sector shift");
     let mini_size = 1usize << mini_shift;
-    let fat_count = usize::try_from(u32_le(data, 44)?)?;
-    let dir_start = u32_le(data, 48)?;
-    let mini_cutoff = u32_le(data, 56)? as usize;
-    let minifat_start = u32_le(data, 60)?;
-    let mut difat_start = u32_le(data, 68)?;
-    let difat_count = usize::try_from(u32_le(data, 72)?)?;
+    let fat_count = usize::try_from(u32_le(&header, 44)?)?;
+    let dir_start = u32_le(&header, 48)?;
+    let mini_cutoff = u32_le(&header, 56)? as u64;
+    let minifat_start = u32_le(&header, 60)?;
+    let mut difat_start = u32_le(&header, 68)?;
+    let difat_count = usize::try_from(u32_le(&header, 72)?)?;
+
     let mut fat_sectors = Vec::with_capacity(fat_count.min(4096));
     for i in 0..109 {
-        let s = u32_le(data, 76 + i * 4)?;
+        let s = u32_le(&header, 76 + i * 4)?;
         if s != FREESECT && s != ENDOFCHAIN {
             fat_sectors.push(s);
         }
     }
     let mut seen_difat = BTreeSet::new();
-    for _ in 0..difat_count.min(1024) {
+    let mut sec_buf = vec![0u8; sector_size];
+    for _ in 0..difat_count.min(4096) {
         if difat_start == ENDOFCHAIN || difat_start == FREESECT {
             break;
         }
         ensure!(seen_difat.insert(difat_start), "cyclic CFBF DIFAT chain");
-        let off = (usize::try_from(difat_start)? + 1)
-            .checked_mul(sector_size)
+        let off = (u64::from(difat_start) + 1)
+            .checked_mul(sector_size as u64)
             .context("CFBF DIFAT offset overflow")?;
-        let sec = data
-            .get(off..off + sector_size)
+        reader.seek(SeekFrom::Start(off))?;
+        reader
+            .read_exact(&mut sec_buf)
             .context("truncated CFBF DIFAT sector")?;
         let slots = (sector_size / 4) - 1;
         for i in 0..slots {
-            let s = u32_le(sec, i * 4)?;
+            let s = u32_le(&sec_buf, i * 4)?;
             if s != FREESECT && s != ENDOFCHAIN {
                 fat_sectors.push(s);
             }
         }
-        difat_start = u32_le(sec, slots * 4)?;
+        difat_start = u32_le(&sec_buf, slots * 4)?;
     }
+
     let mut fat = Vec::new();
     for sec_idx in fat_sectors.into_iter().take(fat_count) {
-        let off = (usize::try_from(sec_idx)? + 1)
-            .checked_mul(sector_size)
+        let off = (u64::from(sec_idx) + 1)
+            .checked_mul(sector_size as u64)
             .context("CFBF FAT offset overflow")?;
-        let sec = data
-            .get(off..off + sector_size)
+        reader.seek(SeekFrom::Start(off))?;
+        reader
+            .read_exact(&mut sec_buf)
             .context("truncated CFBF FAT sector")?;
-        for &chunk in sec.as_chunks::<4>().0 {
+        for &chunk in sec_buf.as_chunks::<4>().0 {
             fat.push(u32::from_le_bytes(chunk));
         }
     }
-    let dir_bytes = read_chain(data, &fat, dir_start, sector_size, 4 * 1024 * 1024)?;
+
+    let dir_bytes = read_chain_bounded(reader, &fat, dir_start, sector_size, 16 * 1024 * 1024)?;
     let mini_fat_bytes = if minifat_start != ENDOFCHAIN && minifat_start != FREESECT {
-        read_chain(data, &fat, minifat_start, sector_size, 4 * 1024 * 1024)?
+        read_chain_bounded(reader, &fat, minifat_start, sector_size, 8 * 1024 * 1024)?
     } else {
         Vec::new()
     };
@@ -1070,7 +1372,7 @@ pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
         name: String,
         obj_type: u8,
         start: u32,
-        size: usize,
+        size: u64,
     }
     let mut entries = Vec::new();
     for chunk in dir_bytes.as_chunks::<128>().0 {
@@ -1094,9 +1396,9 @@ pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
             chunk[127],
         ]);
         let actual_size = if sector_size == 512 {
-            (size & 0xFFFF_FFFF) as usize
+            size & 0xFFFF_FFFF
         } else {
-            usize::try_from(size).unwrap_or(0)
+            size
         };
         entries.push(Entry {
             name,
@@ -1105,10 +1407,12 @@ pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
             size: actual_size,
         });
     }
+
     let mini_stream = if let Some(root) = entries.iter().find(|e| e.obj_type == 5) {
         if root.size > 0 && root.start != ENDOFCHAIN && root.start != FREESECT {
-            let mut raw = read_chain(data, &fat, root.start, sector_size, 32 * 1024 * 1024)?;
-            raw.truncate(root.size);
+            let mut raw =
+                read_chain_bounded(reader, &fat, root.start, sector_size, 64 * 1024 * 1024)?;
+            raw.truncate(usize::try_from(root.size).unwrap_or(raw.len()));
             raw
         } else {
             Vec::new()
@@ -1117,29 +1421,42 @@ pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
         Vec::new()
     };
 
-    let read_entry = |e: &Entry| -> Result<Vec<u8>> {
-        if e.size == 0 {
-            return Ok(Vec::new());
-        }
-        if e.size < mini_cutoff {
-            read_mini_chain(&mini_stream, &mini_fat, e.start, mini_size, e.size)
-        } else {
-            let mut raw = read_chain(data, &fat, e.start, sector_size, 64 * 1024 * 1024)?;
-            raw.truncate(e.size);
-            Ok(raw)
-        }
-    };
-
     let mut summary = BTreeMap::new();
     let mut streams = Vec::new();
     let mut tables = Vec::new();
     let mut raw_tables: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    let mut embedded_cabs = Vec::new();
+    struct PendingCab {
+        name: String,
+        start: u32,
+        size: u64,
+        in_mini: bool,
+        sha256: String,
+    }
+    let mut pending_cabs = Vec::new();
+
     for entry in entries.iter().filter(|e| e.obj_type == 2) {
         let (decoded, is_table) = decode_msi_name(&entry.name);
         if decoded == "\x05SummaryInformation" {
-            if let Ok(raw) = read_entry(entry) {
-                parse_summary_info(&raw, &mut summary);
+            let raw = if entry.size == 0 {
+                Ok(Vec::new())
+            } else if entry.size < mini_cutoff {
+                read_mini_chain(
+                    &mini_stream,
+                    &mini_fat,
+                    entry.start,
+                    mini_size,
+                    usize::try_from(entry.size).unwrap_or(0),
+                )
+            } else {
+                read_chain_bounded(reader, &fat, entry.start, sector_size, 64 * 1024 * 1024).map(
+                    |mut r| {
+                        r.truncate(usize::try_from(entry.size).unwrap_or(r.len()));
+                        r
+                    },
+                )
+            };
+            if let Ok(buf) = raw {
+                parse_summary_info(&buf, &mut summary);
             }
             streams.push("SummaryInformation".into());
             continue;
@@ -1156,20 +1473,65 @@ pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
                     | "Component"
                     | "CustomAction"
                     | "Binary"
-            ) && let Ok(raw) = read_entry(entry)
-            {
-                raw_tables.insert(decoded, raw);
+            ) {
+                let raw = if entry.size == 0 {
+                    Ok(Vec::new())
+                } else if entry.size < mini_cutoff {
+                    read_mini_chain(
+                        &mini_stream,
+                        &mini_fat,
+                        entry.start,
+                        mini_size,
+                        usize::try_from(entry.size).unwrap_or(0),
+                    )
+                } else {
+                    read_chain_bounded(reader, &fat, entry.start, sector_size, 64 * 1024 * 1024)
+                        .map(|mut r| {
+                            r.truncate(usize::try_from(entry.size).unwrap_or(r.len()));
+                            r
+                        })
+                };
+                if let Ok(buf) = raw {
+                    raw_tables.insert(decoded, buf);
+                }
             }
         } else {
             streams.push(decoded.clone());
-            if let Ok(raw) = read_entry(entry)
-                && raw.starts_with(b"MSCF")
-            {
-                embedded_cabs.push(MsiCab {
-                    name: decoded,
-                    size: raw.len(),
-                    sha256: digest(&raw),
-                });
+            if entry.size >= 4 {
+                let in_mini = entry.size < mini_cutoff;
+                let is_cab = if in_mini {
+                    read_mini_chain(&mini_stream, &mini_fat, entry.start, mini_size, 4)
+                        .is_ok_and(|h| h.starts_with(b"MSCF"))
+                } else if let Ok(sectors) = collect_chain(&fat, entry.start, None) {
+                    let mut sr = CfbStreamReader::new(reader, sectors, sector_size, entry.size);
+                    let mut magic = [0u8; 4];
+                    sr.read_exact(&mut magic).is_ok() && &magic == b"MSCF"
+                } else {
+                    false
+                };
+                if is_cab {
+                    let sha = if in_mini {
+                        let raw = read_mini_chain(
+                            &mini_stream,
+                            &mini_fat,
+                            entry.start,
+                            mini_size,
+                            usize::try_from(entry.size).unwrap_or(0),
+                        )?;
+                        digest(&raw)
+                    } else {
+                        let sectors = collect_chain(&fat, entry.start, None)?;
+                        let mut sr = CfbStreamReader::new(reader, sectors, sector_size, entry.size);
+                        stream_sha256(&mut sr)?.0
+                    };
+                    pending_cabs.push(PendingCab {
+                        name: decoded,
+                        start: entry.start,
+                        size: entry.size,
+                        in_mini,
+                        sha256: sha,
+                    });
+                }
             }
         }
     }
@@ -1181,6 +1543,7 @@ pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
     let mut components = Vec::new();
     let mut custom_actions = Vec::new();
     let mut binaries = Vec::new();
+    let mut file_map = BTreeMap::new();
     if let (Some(pool_raw), Some(data_raw)) =
         (raw_tables.get("_StringPool"), raw_tables.get("_StringData"))
         && let Ok((pool, ref_size)) = decode_string_pool(pool_raw, data_raw)
@@ -1256,19 +1619,116 @@ pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
         extract_first_str("Component", &mut components);
         extract_first_str("CustomAction", &mut custom_actions);
         extract_first_str("Binary", &mut binaries);
+
+        if let (Some(file_raw), Some(cols)) = (raw_tables.get("File"), col_sizes.get("File")) {
+            let row_size: usize = cols.iter().map(|(_, s)| *s).sum();
+            let mut key_off = None;
+            let mut name_off = None;
+            let mut acc = 0usize;
+            for (cname, csize) in cols {
+                if cname == "File" && *csize == ref_size {
+                    key_off = Some(acc);
+                } else if cname == "FileName" && *csize == ref_size {
+                    name_off = Some(acc);
+                }
+                acc += *csize;
+            }
+            if row_size > 0
+                && file_raw.len().is_multiple_of(row_size)
+                && let (Some(ko), Some(no)) = (key_off, name_off)
+            {
+                let rows = file_raw.len() / row_size;
+                for r in 0..rows {
+                    if let (Some(key), Some(raw_fname)) = (
+                        read_str_ref(file_raw, ko * rows + r * ref_size, ref_size, &pool),
+                        read_str_ref(file_raw, no * rows + r * ref_size, ref_size, &pool),
+                    ) {
+                        let long_name = raw_fname.rsplit('|').next().unwrap_or(&raw_fname);
+                        if !key.is_empty() && !long_name.is_empty() {
+                            file_map.insert(key, long_name.to_string());
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    Ok(MsiInfo {
-        summary,
-        streams,
-        tables,
-        properties,
-        files,
-        components,
-        custom_actions,
-        binaries,
-        embedded_cabs,
+    let mut embedded_cabs = Vec::with_capacity(pending_cabs.len());
+    let mut extracted = Vec::new();
+    let mut opaque = Vec::new();
+    let mut used_names = BTreeSet::new();
+    let mut total_files = 0usize;
+    let mut total_bytes = 0u64;
+
+    for pc in pending_cabs {
+        let mut meta = MsiCab {
+            name: pc.name,
+            size: pc.size,
+            sha256: pc.sha256,
+            files: Vec::new(),
+        };
+        if pc.in_mini {
+            let raw = read_mini_chain(
+                &mini_stream,
+                &mini_fat,
+                pc.start,
+                mini_size,
+                usize::try_from(pc.size).unwrap_or(0),
+            )?;
+            unpack_cab_stream(
+                Cursor::new(raw),
+                &mut meta,
+                &file_map,
+                max_files,
+                max_bytes,
+                strict_limits,
+                &mut extracted,
+                &mut opaque,
+                &mut used_names,
+                &mut total_files,
+                &mut total_bytes,
+            )?;
+        } else {
+            let sectors = collect_chain(&fat, pc.start, None)?;
+            let sr = CfbStreamReader::new(reader, sectors, sector_size, pc.size);
+            unpack_cab_stream(
+                sr,
+                &mut meta,
+                &file_map,
+                max_files,
+                max_bytes,
+                strict_limits,
+                &mut extracted,
+                &mut opaque,
+                &mut used_names,
+                &mut total_files,
+                &mut total_bytes,
+            )?;
+        }
+        embedded_cabs.push(meta);
+    }
+
+    Ok(MsiCabinetOutcome {
+        info: MsiInfo {
+            summary,
+            streams,
+            tables,
+            properties,
+            files,
+            components,
+            custom_actions,
+            binaries,
+            embedded_cabs,
+            file_map,
+        },
+        extracted,
+        opaque,
     })
+}
+
+pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
+    let mut cur = Cursor::new(data);
+    Ok(parse_msi_reader(&mut cur, 4096, 64 * 1024 * 1024, false)?.info)
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -1,9 +1,15 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
+use std::{
+    fs::File,
+    io::{BufReader, Cursor, Read, Seek, SeekFrom},
+    path::Path,
+};
 
 const MAX_PATH_LEN: usize = 1024;
 const MAX_RATIO: u64 = 100;
 const RATIO_THRESHOLD: u64 = 4096;
+const MAX_CENTRAL_DIR_BYTES: u64 = 64 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ZipEntry {
@@ -16,6 +22,20 @@ pub struct ZipEntry {
     pub crc32: u32,
     #[serde(skip)]
     pub data: Option<Vec<u8>>,
+    #[serde(skip)]
+    pub oversized: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ZipEntryMeta {
+    pub path: String,
+    pub is_dir: bool,
+    pub compressed_size: u64,
+    pub uncompressed_size: u64,
+    pub method: u16,
+    pub encrypted: bool,
+    pub crc32: u32,
+    pub lfh_offset: u64,
 }
 
 pub fn safe_rel_path(raw: &str) -> Result<String> {
@@ -423,6 +443,13 @@ fn read_u32(data: &[u8], off: usize) -> Result<u32> {
     Ok(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
 }
 
+fn read_u64(data: &[u8], off: usize) -> Result<u64> {
+    let s = data.get(off..off + 8).context("truncated archive u64")?;
+    Ok(u64::from_le_bytes([
+        s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7],
+    ]))
+}
+
 fn find_eocd(data: &[u8]) -> Option<usize> {
     if data.len() < 22 {
         return None;
@@ -471,134 +498,331 @@ pub fn find_zip_overlay(data: &[u8]) -> Option<usize> {
     }
 }
 
-pub fn parse_zip(data: &[u8], max_files: usize, max_bytes: u64) -> Result<Vec<ZipEntry>> {
-    let eocd = find_eocd(data).context("missing ZIP end-of-central-directory record")?;
-    let total_entries = usize::from(read_u16(data, eocd + 10)?);
-    ensure!(
-        total_entries <= max_files,
-        "ZIP entry count {total_entries} exceeds limit {max_files}"
-    );
-    let cd_size = u64::from(read_u32(data, eocd + 12)?);
-    let cd_off = u64::from(read_u32(data, eocd + 16)?);
-    let cd_end = cd_off.checked_add(cd_size).context("ZIP offset overflow")?;
-    let base = (eocd as u64)
-        .checked_sub(cd_end)
-        .context("corrupt ZIP central directory offset")?;
-    let mut cursor = usize::try_from(base.checked_add(cd_off).context("ZIP offset overflow")?)?;
-    let limit = usize::try_from(base.checked_add(cd_end).context("ZIP offset overflow")?)?;
-    let mut entries = Vec::with_capacity(total_entries);
-    let mut total_bytes = 0u64;
-    for _ in 0..total_entries {
+pub struct ZipArchive<R: Read + Seek> {
+    reader: R,
+    pub entries: Vec<ZipEntryMeta>,
+}
+
+impl<R: Read + Seek> ZipArchive<R> {
+    pub fn open(mut reader: R, max_files: usize) -> Result<Self> {
+        let file_len = reader.seek(SeekFrom::End(0))?;
+        let tail_len = file_len.min(65_557);
+        let tail_start = file_len - tail_len;
+        reader.seek(SeekFrom::Start(tail_start))?;
+        let mut tail = vec![0u8; usize::try_from(tail_len)?];
+        reader.read_exact(&mut tail)?;
+
+        let eocd_rel = find_eocd(&tail).context("missing ZIP end-of-central-directory record")?;
+        let eocd_abs = tail_start + eocd_rel as u64;
+        let total_entries_32 = u64::from(read_u16(&tail, eocd_rel + 10)?);
+        let cd_size_32 = u64::from(read_u32(&tail, eocd_rel + 12)?);
+        let cd_off_32 = u64::from(read_u32(&tail, eocd_rel + 16)?);
+
+        let (total_entries, cd_size, cd_off, base) = if total_entries_32 == 0xFFFF
+            || cd_size_32 == 0xFFFF_FFFF
+            || cd_off_32 == 0xFFFF_FFFF
+        {
+            if let Some(loc_abs) = eocd_abs.checked_sub(20) {
+                reader.seek(SeekFrom::Start(loc_abs))?;
+                let mut loc = [0u8; 20];
+                reader.read_exact(&mut loc)?;
+                if &loc[0..4] == b"PK\x06\x07" {
+                    let z64_off = read_u64(&loc, 8)?;
+                    ensure!(z64_off <= loc_abs.saturating_sub(56), "corrupt ZIP64 EOCD offset");
+                    reader.seek(SeekFrom::Start(z64_off))?;
+                    let mut z64 = [0u8; 56];
+                    reader.read_exact(&mut z64)?;
+                    ensure!(&z64[0..4] == b"PK\x06\x06", "corrupt ZIP64 EOCD signature");
+                    let entries_64 = read_u64(&z64, 32)?;
+                    let size_64 = read_u64(&z64, 40)?;
+                    let off_64 = read_u64(&z64, 48)?;
+                    let cd_end_64 = off_64
+                        .checked_add(size_64)
+                        .context("ZIP64 offset overflow")?;
+                    let base_64 = z64_off
+                        .checked_sub(cd_end_64)
+                        .context("corrupt ZIP64 central directory offset")?;
+                    (entries_64, size_64, off_64, base_64)
+                } else {
+                    let cd_end = cd_off_32
+                        .checked_add(cd_size_32)
+                        .context("ZIP offset overflow")?;
+                    let b = eocd_abs
+                        .checked_sub(cd_end)
+                        .context("corrupt ZIP central directory offset")?;
+                    (total_entries_32, cd_size_32, cd_off_32, b)
+                }
+            } else {
+                bail!("missing ZIP64 end-of-central-directory locator");
+            }
+        } else {
+            let cd_end = cd_off_32
+                .checked_add(cd_size_32)
+                .context("ZIP offset overflow")?;
+            let b = eocd_abs
+                .checked_sub(cd_end)
+                .context("corrupt ZIP central directory offset")?;
+            (total_entries_32, cd_size_32, cd_off_32, b)
+        };
+
         ensure!(
-            cursor + 46 <= limit && &data[cursor..cursor + 4] == b"PK\x01\x02",
-            "corrupt ZIP central directory header"
+            total_entries <= max_files as u64,
+            "ZIP entry count {total_entries} exceeds limit {max_files}"
         );
-        let flags = read_u16(data, cursor + 8)?;
-        let method = read_u16(data, cursor + 10)?;
-        let expected_crc = read_u32(data, cursor + 16)?;
-        let comp_size = u64::from(read_u32(data, cursor + 20)?);
-        let uncomp_size = u64::from(read_u32(data, cursor + 24)?);
-        let name_len = usize::from(read_u16(data, cursor + 28)?);
-        let extra_len = usize::from(read_u16(data, cursor + 30)?);
-        let comment_len = usize::from(read_u16(data, cursor + 32)?);
-        let lfh_rel = u64::from(read_u32(data, cursor + 42)?);
-        let name_end = cursor + 46 + name_len;
-        ensure!(name_end <= limit, "truncated ZIP entry name");
-        let raw_name =
-            std::str::from_utf8(&data[cursor + 46..name_end]).context("non-UTF8 ZIP entry name")?;
-        let is_dir = raw_name.ends_with('/') || raw_name.ends_with('\\');
-        let path = safe_rel_path(raw_name)?;
-        cursor = name_end + extra_len + comment_len;
-        ensure!(cursor <= limit, "truncated ZIP central directory entry");
-        let encrypted = (flags & 1) != 0;
-        if is_dir {
-            entries.push(ZipEntry {
+        ensure!(
+            cd_size <= MAX_CENTRAL_DIR_BYTES,
+            "ZIP central directory size {cd_size} exceeds metadata limit {MAX_CENTRAL_DIR_BYTES}"
+        );
+
+        let cd_start = base.checked_add(cd_off).context("ZIP offset overflow")?;
+        reader.seek(SeekFrom::Start(cd_start))?;
+        let mut cd = vec![0u8; usize::try_from(cd_size)?];
+        reader.read_exact(&mut cd)?;
+
+        let mut cursor = 0usize;
+        let limit = cd.len();
+        let mut entries = Vec::with_capacity(usize::try_from(total_entries)?);
+        for _ in 0..total_entries {
+            ensure!(
+                cursor + 46 <= limit && &cd[cursor..cursor + 4] == b"PK\x01\x02",
+                "corrupt ZIP central directory header"
+            );
+            let flags = read_u16(&cd, cursor + 8)?;
+            let method = read_u16(&cd, cursor + 10)?;
+            let expected_crc = read_u32(&cd, cursor + 16)?;
+            let mut comp_size = u64::from(read_u32(&cd, cursor + 20)?);
+            let mut uncomp_size = u64::from(read_u32(&cd, cursor + 24)?);
+            let name_len = usize::from(read_u16(&cd, cursor + 28)?);
+            let extra_len = usize::from(read_u16(&cd, cursor + 30)?);
+            let comment_len = usize::from(read_u16(&cd, cursor + 32)?);
+            let mut lfh_rel = u64::from(read_u32(&cd, cursor + 42)?);
+            let name_end = cursor + 46 + name_len;
+            let extra_end = name_end + extra_len;
+            let entry_end = extra_end + comment_len;
+            ensure!(entry_end <= limit, "truncated ZIP central directory entry");
+            let raw_name =
+                std::str::from_utf8(&cd[cursor + 46..name_end]).context("non-UTF8 ZIP entry name")?;
+            let is_dir = raw_name.ends_with('/') || raw_name.ends_with('\\');
+            let path = safe_rel_path(raw_name)?;
+
+            if uncomp_size == 0xFFFF_FFFF || comp_size == 0xFFFF_FFFF || lfh_rel == 0xFFFF_FFFF {
+                let extra = &cd[name_end..extra_end];
+                let mut ep = 0usize;
+                while ep + 4 <= extra.len() {
+                    let header_id = read_u16(extra, ep)?;
+                    let data_size = usize::from(read_u16(extra, ep + 2)?);
+                    ep += 4;
+                    ensure!(ep + data_size <= extra.len(), "truncated ZIP extra field");
+                    if header_id == 0x0001 {
+                        let field = &extra[ep..ep + data_size];
+                        let mut fp = 0usize;
+                        if uncomp_size == 0xFFFF_FFFF {
+                            uncomp_size = read_u64(field, fp)?;
+                            fp += 8;
+                        }
+                        if comp_size == 0xFFFF_FFFF {
+                            comp_size = read_u64(field, fp)?;
+                            fp += 8;
+                        }
+                        if lfh_rel == 0xFFFF_FFFF {
+                            lfh_rel = read_u64(field, fp)?;
+                        }
+                        break;
+                    }
+                    ep += data_size;
+                }
+            }
+
+            cursor = entry_end;
+            let encrypted = (flags & 1) != 0;
+            if !is_dir
+                && uncomp_size > RATIO_THRESHOLD
+                && comp_size > 0
+                && uncomp_size / comp_size > MAX_RATIO
+            {
+                bail!("ZIP entry {path} exceeds compression ratio limit");
+            }
+            let lfh_offset = base
+                .checked_add(lfh_rel)
+                .context("ZIP local file header offset overflow")?;
+            entries.push(ZipEntryMeta {
                 path,
-                is_dir: true,
-                compressed_size: 0,
-                uncompressed_size: 0,
+                is_dir,
+                compressed_size: comp_size,
+                uncompressed_size: uncomp_size,
                 method,
                 encrypted,
                 crc32: expected_crc,
+                lfh_offset,
+            });
+        }
+        Ok(Self { reader, entries })
+    }
+
+    pub fn read_entry(
+        &mut self,
+        meta: &ZipEntryMeta,
+        max_entry_bytes: u64,
+    ) -> Result<Option<Vec<u8>>> {
+        if meta.is_dir || meta.encrypted || !matches!(meta.method, 0 | 8) {
+            return Ok(None);
+        }
+        ensure!(
+            meta.uncompressed_size <= max_entry_bytes,
+            "ZIP entry {} exceeds size limit {max_entry_bytes}",
+            meta.path
+        );
+        self.reader.seek(SeekFrom::Start(meta.lfh_offset))?;
+        let mut lfh = [0u8; 30];
+        self.reader
+            .read_exact(&mut lfh)
+            .with_context(|| format!("corrupt ZIP local file header for {}", meta.path))?;
+        ensure!(
+            &lfh[0..4] == b"PK\x03\x04",
+            "corrupt ZIP local file header for {}",
+            meta.path
+        );
+        let lfh_name_len = u64::from(read_u16(&lfh, 26)?);
+        let lfh_extra_len = u64::from(read_u16(&lfh, 28)?);
+        let payload_start = meta
+            .lfh_offset
+            .checked_add(30)
+            .and_then(|v| v.checked_add(lfh_name_len))
+            .and_then(|v| v.checked_add(lfh_extra_len))
+            .context("ZIP payload offset overflow")?;
+        let max_comp_allowed = max_entry_bytes.saturating_add(64 * 1024);
+        ensure!(
+            meta.compressed_size <= max_comp_allowed,
+            "ZIP compressed payload for {} exceeds read bound",
+            meta.path
+        );
+        let comp_len = usize::try_from(meta.compressed_size)?;
+        self.reader.seek(SeekFrom::Start(payload_start))?;
+        let mut payload = vec![0u8; comp_len];
+        self.reader
+            .read_exact(&mut payload)
+            .with_context(|| format!("truncated ZIP entry payload for {}", meta.path))?;
+        let remaining = usize::try_from(max_entry_bytes).unwrap_or(usize::MAX);
+        let decoded = match meta.method {
+            0 => {
+                ensure!(
+                    payload.len() as u64 == meta.uncompressed_size,
+                    "stored ZIP size mismatch for {}",
+                    meta.path
+                );
+                ensure!(
+                    payload.len() <= remaining,
+                    "ZIP extracted size exceeds limit"
+                );
+                ensure!(
+                    crc32(&payload) == meta.crc32,
+                    "ZIP CRC mismatch for {}",
+                    meta.path
+                );
+                payload
+            }
+            8 => {
+                let out = inflate_raw(&payload, remaining)
+                    .with_context(|| format!("inflate ZIP entry {}", meta.path))?;
+                if meta.uncompressed_size != 0 || !out.is_empty() {
+                    ensure!(
+                        out.len() as u64 == meta.uncompressed_size,
+                        "deflated ZIP size mismatch for {}",
+                        meta.path
+                    );
+                }
+                ensure!(
+                    crc32(&out) == meta.crc32,
+                    "ZIP CRC mismatch for {}",
+                    meta.path
+                );
+                out
+            }
+            _ => return Ok(None),
+        };
+        Ok(Some(decoded))
+    }
+}
+
+pub fn parse_zip_reader<R: Read + Seek>(
+    reader: R,
+    max_files: usize,
+    max_bytes: u64,
+    allow_oversized_opaque: bool,
+) -> Result<Vec<ZipEntry>> {
+    let mut archive = ZipArchive::open(reader, max_files)?;
+    let metas = archive.entries.clone();
+    let mut entries = Vec::with_capacity(metas.len());
+    let mut total_bytes = 0u64;
+    for meta in metas {
+        if meta.is_dir {
+            entries.push(ZipEntry {
+                path: meta.path,
+                is_dir: true,
+                compressed_size: 0,
+                uncompressed_size: 0,
+                method: meta.method,
+                encrypted: meta.encrypted,
+                crc32: meta.crc32,
                 data: None,
+                oversized: false,
             });
             continue;
         }
-        ensure!(
-            uncomp_size <= max_bytes,
-            "ZIP entry {path} exceeds size limit {max_bytes}"
-        );
-        if uncomp_size > RATIO_THRESHOLD && comp_size > 0 && uncomp_size / comp_size > MAX_RATIO {
-            bail!("ZIP entry {path} exceeds compression ratio limit");
-        }
-        let lfh_pos = usize::try_from(base.checked_add(lfh_rel).context("ZIP offset overflow")?)?;
-        ensure!(
-            lfh_pos + 30 <= data.len() && &data[lfh_pos..lfh_pos + 4] == b"PK\x03\x04",
-            "corrupt ZIP local file header for {path}"
-        );
-        let lfh_name_len = usize::from(read_u16(data, lfh_pos + 26)?);
-        let lfh_extra_len = usize::from(read_u16(data, lfh_pos + 28)?);
-        let payload_start = lfh_pos + 30 + lfh_name_len + lfh_extra_len;
-        let payload_end = payload_start
-            .checked_add(usize::try_from(comp_size)?)
-            .context("ZIP payload offset overflow")?;
-        let payload = data
-            .get(payload_start..payload_end)
-            .with_context(|| format!("truncated ZIP entry payload for {path}"))?;
-        let remaining = usize::try_from(
-            max_bytes
-                .checked_sub(total_bytes)
-                .context("ZIP extracted size exceeds limit")?,
-        )
-        .unwrap_or(usize::MAX);
-        let decoded = if encrypted {
-            None
-        } else {
-            match method {
-                0 => {
-                    ensure!(
-                        payload.len() as u64 == uncomp_size,
-                        "stored ZIP size mismatch for {path}"
-                    );
-                    ensure!(
-                        payload.len() <= remaining,
-                        "ZIP extracted size exceeds limit"
-                    );
-                    let actual_crc = crc32(payload);
-                    ensure!(actual_crc == expected_crc, "ZIP CRC mismatch for {path}");
-                    total_bytes = total_bytes
-                        .checked_add(payload.len() as u64)
-                        .context("ZIP size overflow")?;
-                    Some(payload.to_vec())
-                }
-                8 => {
-                    let out = inflate_raw(payload, remaining)
-                        .with_context(|| format!("inflate ZIP entry {path}"))?;
-                    if uncomp_size != 0 || !out.is_empty() {
-                        ensure!(
-                            out.len() as u64 == uncomp_size,
-                            "deflated ZIP size mismatch for {path}"
-                        );
-                    }
-                    ensure!(crc32(&out) == expected_crc, "ZIP CRC mismatch for {path}");
-                    total_bytes = total_bytes
-                        .checked_add(out.len() as u64)
-                        .context("ZIP size overflow")?;
-                    Some(out)
-                }
-                _ => None,
+        let remaining = max_bytes.saturating_sub(total_bytes);
+        if meta.uncompressed_size > max_bytes || meta.uncompressed_size > remaining {
+            if allow_oversized_opaque && !meta.encrypted {
+                entries.push(ZipEntry {
+                    path: meta.path,
+                    is_dir: false,
+                    compressed_size: meta.compressed_size,
+                    uncompressed_size: meta.uncompressed_size,
+                    method: meta.method,
+                    encrypted: meta.encrypted,
+                    crc32: meta.crc32,
+                    data: None,
+                    oversized: true,
+                });
+                continue;
             }
-        };
+            ensure!(
+                meta.uncompressed_size <= max_bytes,
+                "ZIP entry {} exceeds size limit {max_bytes}",
+                meta.path
+            );
+            bail!("ZIP extracted size exceeds limit {max_bytes}");
+        }
+        let data = archive.read_entry(&meta, remaining)?;
+        if let Some(ref bytes) = data {
+            total_bytes = total_bytes
+                .checked_add(bytes.len() as u64)
+                .context("ZIP size overflow")?;
+        }
         entries.push(ZipEntry {
-            path,
+            path: meta.path,
             is_dir: false,
-            compressed_size: comp_size,
-            uncompressed_size: uncomp_size,
-            method,
-            encrypted,
-            crc32: expected_crc,
-            data: decoded,
+            compressed_size: meta.compressed_size,
+            uncompressed_size: meta.uncompressed_size,
+            method: meta.method,
+            encrypted: meta.encrypted,
+            crc32: meta.crc32,
+            data,
+            oversized: false,
         });
     }
     Ok(entries)
+}
+
+pub fn parse_zip_file(
+    path: &Path,
+    max_files: usize,
+    max_bytes: u64,
+    allow_oversized_opaque: bool,
+) -> Result<Vec<ZipEntry>> {
+    let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    parse_zip_reader(BufReader::new(file), max_files, max_bytes, allow_oversized_opaque)
+}
+
+pub fn parse_zip(data: &[u8], max_files: usize, max_bytes: u64) -> Result<Vec<ZipEntry>> {
+    parse_zip_reader(Cursor::new(data), max_files, max_bytes, false)
 }

@@ -17,7 +17,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fs,
+    fs::{self, File},
+    io::{BufReader, Cursor, Read},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -25,7 +26,8 @@ use walkdir::WalkDir;
 
 const DEFAULT_MAX_FILES: usize = 1024;
 const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_INPUT_FILE: u64 = 256 * 1024 * 1024;
+const CFBF_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+const MAX_STANDALONE_SCRIPT: u64 = 4 * 1024 * 1024;
 
 #[derive(Subcommand)]
 pub enum Action {
@@ -401,20 +403,173 @@ fn record_macho_findings(
     }
 }
 
-fn read_bounded_file(path: &Path) -> Result<Vec<u8>> {
+fn sniff_file_head(path: &Path) -> Result<([u8; 8], usize, u64)> {
     let meta = fs::metadata(path).with_context(|| format!("stat {}", path.display()))?;
     ensure!(
         meta.is_file(),
         "expected a regular file: {}",
         path.display()
     );
-    ensure!(
-        meta.len() <= MAX_INPUT_FILE,
-        "{} exceeds {} byte limit",
-        path.display(),
-        MAX_INPUT_FILE
-    );
-    fs::read(path).with_context(|| format!("read {}", path.display()))
+    let mut f = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut head = [0u8; 8];
+    let mut got = 0usize;
+    while got < head.len() {
+        let n = f.read(&mut head[got..])?;
+        if n == 0 {
+            break;
+        }
+        got += n;
+    }
+    Ok((head, got, meta.len()))
+}
+
+fn hash_file(path: &Path) -> Result<(String, u64)> {
+    let f = File::open(path).with_context(|| format!("open {}", path.display()))?;
+    native::stream_sha256(&mut BufReader::new(f))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn record_managed_findings(
+    display_rel: &str,
+    data: &[u8],
+    pe: &PeInfo,
+    ext: &str,
+    findings: &mut Vec<IngestFinding>,
+    incompat: &mut Vec<IncompatibleDep>,
+    ui_traces: &mut Vec<UiTrace>,
+    opaque: &mut Vec<OpaqueItem>,
+    pending_writes: &mut Vec<PendingWrite>,
+) -> Result<ManagedInfo> {
+    let mut mgd = managed::parse_managed(data, pe, ext)?;
+    for imp in &mgd.native_imports {
+        incompat.push(IncompatibleDep {
+            artifact: display_rel.to_string(),
+            name: format!("{}!{}", imp.library, imp.entry_point),
+            kind: "pinvoke".into(),
+            platform: "windows".into(),
+            reason: format!(
+                "managed method {}.{} P/Invokes {}!{}",
+                imp.owner_type, imp.method, imp.library, imp.entry_point
+            ),
+            rule: imp.rule.clone(),
+        });
+        if let Some(ref rid) = imp.rule
+            && let Some(rule) = rules::RULES.iter().find(|r| r.id == rid.as_str())
+        {
+            findings.push(IngestFinding {
+                artifact: display_rel.to_string(),
+                source: imp.owner_type.clone(),
+                line: 0,
+                rule: rule.id.to_string(),
+                api: imp.entry_point.clone(),
+                capability: rule.capability.to_string(),
+                recommendation: rule.recommendation.to_string(),
+            });
+        }
+    }
+    for api in &mgd.os_api_calls {
+        let rule_id = if api.starts_with("Microsoft.Win32.Registry") {
+            Some("win.registry")
+        } else if api.contains("MessageBox") {
+            Some("win.window")
+        } else {
+            None
+        };
+        if let Some(rid) = rule_id
+            && let Some(rule) = rules::RULES.iter().find(|r| r.id == rid)
+        {
+            findings.push(IngestFinding {
+                artifact: display_rel.to_string(),
+                source: mgd.assembly_name.clone(),
+                line: 0,
+                rule: rule.id.to_string(),
+                api: api.clone(),
+                capability: rule.capability.to_string(),
+                recommendation: rule.recommendation.to_string(),
+            });
+        }
+    }
+    for msg in &mgd.opaque_baml {
+        opaque.push(OpaqueItem {
+            path: display_rel.to_string(),
+            kind: "baml-unknown-record".into(),
+            reason: msg.clone(),
+            size: 0,
+            sha256: None,
+        });
+    }
+    for res in &mut mgd.resources {
+        if let Some(ref raw_res) = res.data {
+            let clean_name = archive::safe_rel_path(&res.name.replace('!', "/"))
+                .unwrap_or_else(|_| "resource.bin".into());
+            pending_writes.push(PendingWrite {
+                rel: format!("extracted/{clean_name}"),
+                origin: format!("{display_rel}!{}", res.name),
+                kind: res.kind.clone(),
+                data: raw_res.clone(),
+            });
+            res.data = None;
+        }
+    }
+    ui_traces.extend(mgd.ui_traces.clone());
+    Ok(mgd)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn inspect_msi_outcome(
+    display_rel: &str,
+    outcome: native::MsiCabinetOutcome,
+    findings: &mut Vec<IngestFinding>,
+    incompat: &mut Vec<IncompatibleDep>,
+    ui_traces: &mut Vec<UiTrace>,
+    opaque: &mut Vec<OpaqueItem>,
+    warnings: &mut Vec<String>,
+    pending_writes: &mut Vec<PendingWrite>,
+) -> MsiInfo {
+    for mut item in outcome.opaque {
+        item.path = format!("{display_rel}!{}", item.path);
+        opaque.push(item);
+    }
+    for ef in outcome.extracted {
+        let origin = format!("{display_rel}!{}!{}", ef.cab_name, ef.cab_entry);
+        let lower = ef.path.to_ascii_lowercase();
+        let ext = Path::new(&lower)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("");
+        scan_script_bytes(display_rel, &ef.path, &ef.data, findings, warnings);
+        let mut kind = "asset";
+        if ef.data.starts_with(b"MZ")
+            && let Ok(pe) = native::parse_pe(&ef.data)
+        {
+            if pe.clr_header.is_some() {
+                kind = "dotnet-assembly";
+                if let Err(e) = record_managed_findings(
+                    &origin,
+                    &ef.data,
+                    &pe,
+                    ext,
+                    findings,
+                    incompat,
+                    ui_traces,
+                    opaque,
+                    pending_writes,
+                ) {
+                    warnings.push(format!("{origin}: managed analysis failed: {e}"));
+                }
+            } else {
+                kind = if pe.is_dll { "pe-dll" } else { "pe-exe" };
+                record_pe_findings(&origin, &pe, findings, incompat, opaque, &ef.data, true);
+            }
+        }
+        pending_writes.push(PendingWrite {
+            rel: format!("extracted/{}", ef.path),
+            origin,
+            kind: kind.to_string(),
+            data: ef.data,
+        });
+    }
+    outcome.info
 }
 
 struct PendingWrite {
@@ -427,6 +582,7 @@ struct PendingWrite {
 struct IngestCtx {
     max_files: usize,
     max_bytes: u64,
+    unpacking: bool,
     findings: Vec<IngestFinding>,
     incompat: Vec<IncompatibleDep>,
     ui_traces: Vec<UiTrace>,
@@ -442,15 +598,15 @@ fn ingest_single_file(
 ) -> Result<Option<ArtifactReport>> {
     let max_files = ctx.max_files;
     let max_bytes = ctx.max_bytes;
+    let unpacking = ctx.unpacking;
     let findings = &mut ctx.findings;
     let incompat = &mut ctx.incompat;
     let ui_traces = &mut ctx.ui_traces;
     let opaque = &mut ctx.opaque;
     let warnings = &mut ctx.warnings;
     let pending_writes = &mut ctx.pending;
-    let data = read_bounded_file(file_path)?;
-    let size = data.len() as u64;
-    let sha256 = digest(&data);
+    let (head_buf, head_len, size) = sniff_file_head(file_path)?;
+    let head = &head_buf[..head_len];
     let lower = display_rel.to_ascii_lowercase();
     let ext = Path::new(&lower)
         .extension()
@@ -458,7 +614,8 @@ fn ingest_single_file(
         .unwrap_or("");
 
     if ext == "asar" {
-        let mut bundle = bundles::parse_asar(&data, file_path, max_files, max_bytes)?;
+        let (sha256, _) = hash_file(file_path)?;
+        let mut bundle = bundles::parse_asar_file(file_path, max_files, max_bytes)?;
         for ef in &bundle.extracted {
             scan_script_bytes(display_rel, &ef.path, &ef.data, findings, warnings);
             if ef.kind == "native-extension" {
@@ -538,7 +695,9 @@ fn ingest_single_file(
     }
 
     if ext == "jar" {
-        let mut bundle = bundles::parse_jar(&data, max_files, max_bytes)?;
+        let (sha256, _) = hash_file(file_path)?;
+        let entries = archive::parse_zip_file(file_path, max_files, max_bytes, false)?;
+        let mut bundle = bundles::parse_jar_entries(entries)?;
         for r in &bundle.java_native_refs {
             let rule_id = if r.contains("win32") {
                 Some("win.dll".to_string())
@@ -606,12 +765,19 @@ fn ingest_single_file(
     }
 
     if ext == "nw" || lower.ends_with("package.nw") {
-        let mut bundle = bundles::parse_nw_zip(&data, "nwjs", max_files, max_bytes)?;
+        let (sha256, _) = hash_file(file_path)?;
+        let entries = archive::parse_zip_file(file_path, max_files, max_bytes, false)?;
+        let mut bundle = bundles::parse_nw_zip_entries(entries, "nwjs", max_bytes)?;
         process_bundle_extracted(
             display_rel,
             &bundle.extracted,
+            false,
+            max_files,
+            max_bytes,
+            unpacking,
             findings,
             incompat,
+            ui_traces,
             opaque,
             warnings,
             pending_writes,
@@ -636,12 +802,19 @@ fn ingest_single_file(
     }
 
     if ext == "pyz" {
-        let mut bundle = bundles::parse_pyz_zipapp(&data, max_files, max_bytes)?;
+        let (sha256, _) = hash_file(file_path)?;
+        let entries = archive::parse_zip_file(file_path, max_files, max_bytes, false)?;
+        let mut bundle = bundles::parse_pyz_zipapp_entries(entries)?;
         process_bundle_extracted(
             display_rel,
             &bundle.extracted,
+            false,
+            max_files,
+            max_bytes,
+            unpacking,
             findings,
             incompat,
+            ui_traces,
             opaque,
             warnings,
             pending_writes,
@@ -665,17 +838,22 @@ fn ingest_single_file(
         }));
     }
 
-    if ext == "msi" || data.starts_with(&[0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]) {
-        let msi = native::parse_msi(&data)?;
-        for cab in &msi.embedded_cabs {
-            opaque.push(OpaqueItem {
-                path: format!("{display_rel}!{}", cab.name),
-                kind: "msi-cab".into(),
-                reason: "embedded Microsoft Cabinet archive inside MSI".into(),
-                size: cab.size as u64,
-                sha256: Some(cab.sha256.clone()),
-            });
-        }
+    if ext == "msi" || head.starts_with(&CFBF_MAGIC) {
+        let (sha256, _) = hash_file(file_path)?;
+        let mut msi_reader = BufReader::new(
+            File::open(file_path).with_context(|| format!("open {}", file_path.display()))?,
+        );
+        let outcome = native::parse_msi_reader(&mut msi_reader, max_files, max_bytes, unpacking)?;
+        let msi = inspect_msi_outcome(
+            display_rel,
+            outcome,
+            findings,
+            incompat,
+            ui_traces,
+            opaque,
+            warnings,
+            pending_writes,
+        );
         return Ok(Some(ArtifactReport {
             path: display_rel.to_string(),
             track: 4,
@@ -692,81 +870,22 @@ fn ingest_single_file(
         }));
     }
 
-    if data.starts_with(b"MZ") {
+    if head.starts_with(b"MZ") {
+        let data = fs::read(file_path).with_context(|| format!("read {}", file_path.display()))?;
+        let sha256 = digest(&data);
         let pe = native::parse_pe(&data)?;
         if pe.clr_header.is_some() {
-            let mut mgd = managed::parse_managed(&data, &pe, ext)?;
-            for imp in &mgd.native_imports {
-                incompat.push(IncompatibleDep {
-                    artifact: display_rel.to_string(),
-                    name: format!("{}!{}", imp.library, imp.entry_point),
-                    kind: "pinvoke".into(),
-                    platform: "windows".into(),
-                    reason: format!(
-                        "managed method {}.{} P/Invokes {}!{}",
-                        imp.owner_type, imp.method, imp.library, imp.entry_point
-                    ),
-                    rule: imp.rule.clone(),
-                });
-                if let Some(ref rid) = imp.rule
-                    && let Some(rule) = rules::RULES.iter().find(|r| r.id == rid.as_str())
-                {
-                    findings.push(IngestFinding {
-                        artifact: display_rel.to_string(),
-                        source: imp.owner_type.clone(),
-                        line: 0,
-                        rule: rule.id.to_string(),
-                        api: imp.entry_point.clone(),
-                        capability: rule.capability.to_string(),
-                        recommendation: rule.recommendation.to_string(),
-                    });
-                }
-            }
-            for api in &mgd.os_api_calls {
-                let rule_id = if api.starts_with("Microsoft.Win32.Registry") {
-                    Some("win.registry")
-                } else if api.contains("MessageBox") {
-                    Some("win.window")
-                } else {
-                    None
-                };
-                if let Some(rid) = rule_id
-                    && let Some(rule) = rules::RULES.iter().find(|r| r.id == rid)
-                {
-                    findings.push(IngestFinding {
-                        artifact: display_rel.to_string(),
-                        source: mgd.assembly_name.clone(),
-                        line: 0,
-                        rule: rule.id.to_string(),
-                        api: api.clone(),
-                        capability: rule.capability.to_string(),
-                        recommendation: rule.recommendation.to_string(),
-                    });
-                }
-            }
-            for msg in &mgd.opaque_baml {
-                opaque.push(OpaqueItem {
-                    path: display_rel.to_string(),
-                    kind: "baml-unknown-record".into(),
-                    reason: msg.clone(),
-                    size: 0,
-                    sha256: None,
-                });
-            }
-            for res in &mut mgd.resources {
-                if let Some(ref raw_res) = res.data {
-                    let clean_name = archive::safe_rel_path(&res.name.replace('!', "/"))
-                        .unwrap_or_else(|_| "resource.bin".into());
-                    pending_writes.push(PendingWrite {
-                        rel: format!("extracted/{clean_name}"),
-                        origin: format!("{display_rel}!{}", res.name),
-                        kind: res.kind.clone(),
-                        data: raw_res.clone(),
-                    });
-                    res.data = None;
-                }
-            }
-            ui_traces.extend(mgd.ui_traces.clone());
+            let mgd = record_managed_findings(
+                display_rel,
+                &data,
+                &pe,
+                ext,
+                findings,
+                incompat,
+                ui_traces,
+                opaque,
+                pending_writes,
+            )?;
             let entry_points = mgd.entry_point.iter().cloned().collect();
             let kind = if mgd.is_winrt {
                 "winrt-metadata"
@@ -795,8 +914,13 @@ fn ingest_single_file(
             process_bundle_extracted(
                 display_rel,
                 &bundle.extracted,
+                false,
+                max_files,
+                max_bytes,
+                unpacking,
                 findings,
                 incompat,
+                ui_traces,
                 opaque,
                 warnings,
                 pending_writes,
@@ -826,8 +950,13 @@ fn ingest_single_file(
             process_bundle_extracted(
                 display_rel,
                 &bundle.extracted,
+                false,
+                max_files,
+                max_bytes,
+                unpacking,
                 findings,
                 incompat,
+                ui_traces,
                 opaque,
                 warnings,
                 pending_writes,
@@ -857,8 +986,13 @@ fn ingest_single_file(
             process_bundle_extracted(
                 display_rel,
                 &bundle.extracted,
+                false,
+                max_files,
+                max_bytes,
+                unpacking,
                 findings,
                 incompat,
+                ui_traces,
                 opaque,
                 warnings,
                 pending_writes,
@@ -900,33 +1034,64 @@ fn ingest_single_file(
         }));
     }
 
-    if native::is_macho(&data) {
-        let macho = native::parse_macho(&data)?;
-        if let Some(sea_res) =
-            bundles::parse_node_sea(&data, None, Some(&macho), max_files, max_bytes)
-        {
-            let mut bundle = sea_res?;
-            process_bundle_extracted(
-                display_rel,
-                &bundle.extracted,
-                findings,
-                incompat,
-                opaque,
-                warnings,
-                pending_writes,
-            );
-            opaque.extend(bundle.opaque.clone());
-            let entry_points = bundle.entry_points.clone();
-            bundle.extracted = Vec::new();
+    let might_be_macho = head.len() >= 4
+        && (matches!(
+            &head[..4],
+            b"\xCE\xFA\xED\xFE" | b"\xFE\xED\xFA\xCE" | b"\xCF\xFA\xED\xFE" | b"\xFE\xED\xFA\xCF"
+        ) || (head.len() >= 8
+            && matches!(&head[..4], b"\xCA\xFE\xBA\xBE" | b"\xCA\xFE\xBA\xBF")
+            && (1..=32).contains(&u32::from_be_bytes([head[4], head[5], head[6], head[7]]))));
+    if might_be_macho {
+        let data = fs::read(file_path).with_context(|| format!("read {}", file_path.display()))?;
+        if native::is_macho(&data) {
+            let sha256 = digest(&data);
+            let macho = native::parse_macho(&data)?;
+            if let Some(sea_res) =
+                bundles::parse_node_sea(&data, None, Some(&macho), max_files, max_bytes)
+            {
+                let mut bundle = sea_res?;
+                process_bundle_extracted(
+                    display_rel,
+                    &bundle.extracted,
+                    false,
+                    max_files,
+                    max_bytes,
+                    unpacking,
+                    findings,
+                    incompat,
+                    ui_traces,
+                    opaque,
+                    warnings,
+                    pending_writes,
+                );
+                opaque.extend(bundle.opaque.clone());
+                let entry_points = bundle.entry_points.clone();
+                bundle.extracted = Vec::new();
+                record_macho_findings(display_rel, &macho, findings, incompat);
+                return Ok(Some(ArtifactReport {
+                    path: display_rel.to_string(),
+                    track: 2,
+                    kind: "node-sea".into(),
+                    size,
+                    sha256,
+                    entry_points,
+                    bundle: Some(bundle),
+                    managed: None,
+                    pe: None,
+                    msi: None,
+                    macho: Some(macho),
+                    app_bundle: None,
+                }));
+            }
             record_macho_findings(display_rel, &macho, findings, incompat);
             return Ok(Some(ArtifactReport {
                 path: display_rel.to_string(),
-                track: 2,
-                kind: "node-sea".into(),
+                track: 4,
+                kind: "macho".into(),
                 size,
                 sha256,
-                entry_points,
-                bundle: Some(bundle),
+                entry_points: Vec::new(),
+                bundle: None,
                 managed: None,
                 pe: None,
                 msi: None,
@@ -934,27 +1099,20 @@ fn ingest_single_file(
                 app_bundle: None,
             }));
         }
-        record_macho_findings(display_rel, &macho, findings, incompat);
-        return Ok(Some(ArtifactReport {
-            path: display_rel.to_string(),
-            track: 4,
-            kind: "macho".into(),
-            size,
-            sha256,
-            entry_points: Vec::new(),
-            bundle: None,
-            managed: None,
-            pe: None,
-            msi: None,
-            macho: Some(macho),
-            app_bundle: None,
-        }));
     }
 
     if matches!(
         ext,
         "ps1" | "psm1" | "bat" | "cmd" | "vbs" | "sh" | "py" | "js" | "mjs" | "cjs"
     ) {
+        if size > MAX_STANDALONE_SCRIPT {
+            warnings.push(format!(
+                "{display_rel}: skipped script scan ({size} bytes exceeds {MAX_STANDALONE_SCRIPT} byte script cap)"
+            ));
+            return Ok(None);
+        }
+        let data = fs::read(file_path).with_context(|| format!("read {}", file_path.display()))?;
+        let sha256 = digest(&data);
         let mut bundle = bundles::parse_script(display_rel, &data);
         scan_script_bytes(display_rel, display_rel, &data, findings, warnings);
         let entry_points = bundle.entry_points.clone();
@@ -976,12 +1134,19 @@ fn ingest_single_file(
     }
 
     if ext == "zip" {
-        let mut bundle = bundles::parse_nw_zip(&data, "zip-bundle", max_files, max_bytes)?;
+        let (sha256, _) = hash_file(file_path)?;
+        let entries = archive::parse_zip_file(file_path, max_files, max_bytes, !unpacking)?;
+        let mut bundle = bundles::parse_nw_zip_entries(entries, "zip-bundle", max_bytes)?;
         process_bundle_extracted(
             display_rel,
             &bundle.extracted,
+            true,
+            max_files,
+            max_bytes,
+            unpacking,
             findings,
             incompat,
+            ui_traces,
             opaque,
             warnings,
             pending_writes,
@@ -1008,51 +1173,101 @@ fn ingest_single_file(
     Ok(None)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn process_bundle_extracted(
     artifact: &str,
     extracted: &[ExtractedFile],
+    allow_nested_msi: bool,
+    max_files: usize,
+    max_bytes: u64,
+    unpacking: bool,
     findings: &mut Vec<IngestFinding>,
     incompat: &mut Vec<IncompatibleDep>,
+    ui_traces: &mut Vec<UiTrace>,
     opaque: &mut Vec<OpaqueItem>,
     warnings: &mut Vec<String>,
     pending_writes: &mut Vec<PendingWrite>,
 ) {
     for ef in extracted {
+        let lower = ef.path.to_ascii_lowercase();
+        let ext = Path::new(&lower)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("");
+        if allow_nested_msi && (ext == "msi" || ef.data.starts_with(&CFBF_MAGIC)) {
+            let nested_origin = format!("{artifact}!{}", ef.path);
+            let mut cur = Cursor::new(ef.data.as_slice());
+            match native::parse_msi_reader(&mut cur, max_files, max_bytes, unpacking) {
+                Ok(outcome) => {
+                    let _ = inspect_msi_outcome(
+                        &nested_origin,
+                        outcome,
+                        findings,
+                        incompat,
+                        ui_traces,
+                        opaque,
+                        warnings,
+                        pending_writes,
+                    );
+                }
+                Err(e) => warnings.push(format!("{nested_origin}: nested MSI parse failed: {e}")),
+            }
+            pending_writes.push(PendingWrite {
+                rel: format!("extracted/{}", ef.path),
+                origin: nested_origin,
+                kind: "msi".to_string(),
+                data: ef.data.clone(),
+            });
+            continue;
+        }
         scan_script_bytes(artifact, &ef.path, &ef.data, findings, warnings);
         if ef.kind == "native-extension" {
             let mut platform = "unknown";
             let mut rule = None;
             let mut reason = format!("native extension {} inside {artifact}", ef.path);
+            let nested_origin = format!("{artifact}!{}", ef.path);
             if ef.data.starts_with(b"MZ")
                 && let Ok(pe) = native::parse_pe(&ef.data)
             {
                 platform = "windows";
-                reason = format!("Windows PE {} native extension {}", pe.arch, ef.path);
                 rule = pe
                     .imports
                     .iter()
                     .find_map(|i| rule_for_dll(&i.dll))
                     .map(|r| r.id.to_string());
-                record_pe_findings(
-                    &format!("{artifact}!{}", ef.path),
-                    &pe,
-                    findings,
-                    incompat,
-                    opaque,
-                    &ef.data,
-                    true,
-                );
+                if pe.clr_header.is_some() {
+                    reason = format!(".NET assembly {} inside {artifact}", ef.path);
+                    if let Err(e) = record_managed_findings(
+                        &nested_origin,
+                        &ef.data,
+                        &pe,
+                        ext,
+                        findings,
+                        incompat,
+                        ui_traces,
+                        opaque,
+                        pending_writes,
+                    ) {
+                        warnings.push(format!("{nested_origin}: managed analysis failed: {e}"));
+                    }
+                } else {
+                    reason = format!("Windows PE {} native extension {}", pe.arch, ef.path);
+                    record_pe_findings(
+                        &nested_origin,
+                        &pe,
+                        findings,
+                        incompat,
+                        opaque,
+                        &ef.data,
+                        true,
+                    );
+                }
             } else if native::is_macho(&ef.data)
                 && let Ok(macho) = native::parse_macho(&ef.data)
             {
                 platform = "macos";
                 reason = format!("Mach-O native extension {}", ef.path);
-                record_macho_findings(
-                    &format!("{artifact}!{}", ef.path),
-                    &macho,
-                    findings,
-                    incompat,
-                );
+                record_macho_findings(&nested_origin, &macho, findings, incompat);
             }
             incompat.push(IncompatibleDep {
                 artifact: artifact.to_string(),
@@ -1130,8 +1345,7 @@ fn write_unpacked(
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     let (source_sha256, source_size) = if source_path.is_file() {
-        let bytes = read_bounded_file(source_path)?;
-        (digest(&bytes), bytes.len() as u64)
+        hash_file(source_path)?
     } else {
         let mut dir_digests = BTreeMap::new();
         let mut total_src = 0u64;
@@ -1146,9 +1360,9 @@ fn write_unpacked(
                     .strip_prefix(source_path)?
                     .to_string_lossy()
                     .replace('\\', "/");
-                let b = read_bounded_file(e.path())?;
-                total_src = total_src.saturating_add(b.len() as u64);
-                dir_digests.insert(rel, digest(&b));
+                let (h, sz) = hash_file(e.path())?;
+                total_src = total_src.saturating_add(sz);
+                dir_digests.insert(rel, h);
             }
         }
         (digest(&serde_json::to_vec(&dir_digests)?), total_src)
@@ -1221,9 +1435,9 @@ pub fn verify_provenance(path: &Path) -> Result<Value> {
             canon.starts_with(&root),
             "extracted file escapes root: {rel}"
         );
-        let bytes = read_bounded_file(&canon)?;
+        let (actual_sha, actual_size) = hash_file(&canon)?;
         ensure!(
-            bytes.len() as u64 == entry.size && digest(&bytes) == entry.sha256,
+            actual_size == entry.size && actual_sha == entry.sha256,
             "extracted file digest or size mismatch: {rel}"
         );
     }
@@ -1252,6 +1466,7 @@ pub fn ingest_path(
     let mut ctx = IngestCtx {
         max_files,
         max_bytes,
+        unpacking: unpack.is_some(),
         findings: Vec::new(),
         incompat: Vec::new(),
         ui_traces: Vec::new(),
