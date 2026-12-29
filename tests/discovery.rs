@@ -209,7 +209,7 @@ fn all_rules_have_a_positive_example_and_ignore_comments() {
  CTFontCreateWithName()
  AVSpeechSynthesizer()
  IOServiceMatching()"#;
-    let cs = r#"class Probe { [DllImport("desk")] static extern int Read(); }"#;
+    let cs = r#"class Probe { [DllImport("desk")] static extern int Read(); void Init() { Cef.Initialize(); Assembly.LoadFrom("p.dll"); } }"#;
     let d = project(&[
         (
             "example.cpp",

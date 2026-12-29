@@ -329,6 +329,11 @@ pub fn syntax(
                         | "System.Windows.Forms"
                         | "System.Windows.Window"
                         | "Microsoft.UI.Xaml"
+                        | "CefSharp.Wpf"
+                        | "CefSharp.OffScreen"
+                        | "Microsoft.Web.WebView2"
+                        | "System.Windows.Controls.WebBrowser"
+                        | "Playnite.SDK"
                 ) {
                     emit(node, name, "binding")
                 }
@@ -383,6 +388,8 @@ fn dll(name: &str) -> Option<&'static str> {
         "advapi32" => Some("advapi32.dll"),
         "user32" => Some("user32.dll"),
         "kernel32" => Some("kernel32.dll"),
+        "webview2loader" => Some("WebView2Loader.dll"),
+        "libcef" => Some("libcef.dll"),
         _ => None,
     }
 }
