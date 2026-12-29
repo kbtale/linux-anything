@@ -379,6 +379,7 @@ const EXTRA_COMMAND_GROUPS: &[(&str, &[&str])] = &[
             "abi",
             "ingest",
             "plugins-audit",
+            "dotnet-probe",
             "deps",
             "hardware",
             "discover",

@@ -82,6 +82,49 @@ pub enum Action {
         #[arg(long, default_value_t = DEFAULT_MAX_BYTES)]
         max_bytes: u64,
     },
+    #[command(
+        name = "dotnet-probe",
+        about = "Probe .NET closure assemblies against a live CoreCLR host and save SHA-256 verification receipts"
+    )]
+    DotnetProbe {
+        #[arg(default_value = ".")]
+        path: PathBuf,
+        #[arg(
+            long,
+            default_value = "tier1-2",
+            value_parser = ["tier1", "tier1-2", "all"],
+            help = "Assembly tiers to probe (tier1, tier1-2, all)"
+        )]
+        tiers: String,
+        #[arg(
+            long,
+            value_name = "CMD",
+            help = "Run candidate CoreCLR host command against each selected assembly ({assembly} placeholder or trailing arg)"
+        )]
+        verify_host: Option<String>,
+        #[arg(
+            long,
+            default_value_t = 1,
+            help = "Minimum number of selected assemblies that must load cleanly under --verify-host"
+        )]
+        min_loaded: usize,
+        #[arg(
+            long,
+            value_name = "FILE",
+            help = "Write SHA-256 CoreCLR verification receipt for migration gate enforcement"
+        )]
+        save_proof: Option<PathBuf>,
+        #[arg(
+            long,
+            value_name = "DIR",
+            help = "Scaffold a standalone CoreCLR AssemblyLoadContext probe host project in DIR"
+        )]
+        emit_host: Option<PathBuf>,
+        #[arg(long, default_value_t = DEFAULT_MAX_FILES)]
+        max_files: usize,
+        #[arg(long, default_value_t = DEFAULT_MAX_BYTES)]
+        max_bytes: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1780,6 +1823,85 @@ impl Action {
                     }
                 }
                 if report.host_verification.as_ref().is_some_and(|v| !v.passed) {
+                    Ok(ExitCode::from(1))
+                } else {
+                    Ok(ExitCode::SUCCESS)
+                }
+            }
+            Self::DotnetProbe {
+                path,
+                tiers,
+                verify_host,
+                min_loaded,
+                save_proof,
+                emit_host,
+                max_files,
+                max_bytes,
+            } => {
+                let report = ingest_path(path, None, *max_files, *max_bytes)?;
+                let cl = report
+                    .dotnet_closure
+                    .unwrap_or_else(closure::empty_closure);
+                let selected = closure::select_probe_assemblies(&cl, tiers);
+                let emitted_host = match emit_host.as_deref() {
+                    Some(dir) => Some(closure::emit_coreclr_probe_host(dir)?),
+                    None => None,
+                };
+                let verification = match verify_host.as_deref() {
+                    Some(cmd) => Some(closure::verify_coreclr_with_host(
+                        &selected,
+                        path,
+                        tiers,
+                        cmd,
+                        *min_loaded,
+                        save_proof.as_deref(),
+                    )?),
+                    None => None,
+                };
+                let failed = verification.as_ref().is_some_and(|v| !v.passed);
+                let probe_report = closure::DotnetProbeReport {
+                    schema_version: 1,
+                    input: path.display().to_string(),
+                    tiers: tiers.clone(),
+                    selected_count: selected.len(),
+                    closure: cl,
+                    selected,
+                    emitted_host,
+                    verification,
+                };
+                if json_output {
+                    println!("{}", serde_json::to_string_pretty(&probe_report)?);
+                } else {
+                    println!(
+                        "{} assemblies total | {} selected (tiers={}) | tiers: {:?}",
+                        probe_report.closure.total_assemblies,
+                        probe_report.selected_count,
+                        probe_report.tiers,
+                        probe_report.closure.tier_counts
+                    );
+                    if let Some(dir) = &probe_report.emitted_host {
+                        println!("  emitted CoreCLR probe host: {dir}");
+                    }
+                    if let Some(v) = &probe_report.verification {
+                        println!(
+                            "CoreCLR verification: {}/{} loaded (min {}): {}",
+                            v.loaded_count,
+                            v.total_tested,
+                            v.min_loaded,
+                            if v.passed { "passed" } else { "FAILED" }
+                        );
+                        if !v.missing_assemblies.is_empty() {
+                            println!("  missing assemblies: {}", v.missing_assemblies.join(", "));
+                        }
+                        if !v.missing_types.is_empty() {
+                            println!("  missing types: {}", v.missing_types.join(", "));
+                        }
+                        if !v.missing_pinvokes.is_empty() {
+                            println!("  missing P/Invokes: {}", v.missing_pinvokes.join(", "));
+                        }
+                    }
+                }
+                if failed {
                     Ok(ExitCode::from(1))
                 } else {
                     Ok(ExitCode::SUCCESS)

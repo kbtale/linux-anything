@@ -15,6 +15,7 @@ mod peers;
 pub mod release;
 pub mod review;
 mod runner;
+mod scaffold;
 mod service;
 pub(crate) mod storage;
 
@@ -151,6 +152,17 @@ pub enum Scenario {
         expect_exit: i32,
         #[arg(long)]
         expect_stdout: Option<String>,
+    },
+    #[command(about = "Scaffold starter scenario contracts from an ingest JSON report")]
+    Scaffold {
+        #[arg(long = "from-ingest", value_name = "FILE")]
+        from_ingest: PathBuf,
+        #[arg(long, default_value = "app")]
+        tool: String,
+        #[arg(long, default_value = "scenarios", value_name = "DIR")]
+        out: PathBuf,
+        #[arg(long)]
+        overwrite: bool,
     },
 }
 
@@ -405,6 +417,18 @@ impl Action {
                     json!({"status":"created","cases":1,"id":name,"path":path}),
                 ))
             }
+            Self::Scenario {
+                action:
+                    Scenario::Scaffold {
+                        from_ingest,
+                        tool,
+                        out,
+                        overwrite,
+                    },
+            } => Ok((
+                0,
+                scaffold::from_ingest(from_ingest, tool, out, *overwrite)?,
+            )),
             Self::Record {
                 measure,
                 profile,

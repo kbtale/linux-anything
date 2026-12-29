@@ -1,7 +1,14 @@
 use super::managed::{ManagedInfo, is_versioned_lib};
+use super::plugins::split_command_line;
+use crate::behavior::model::file_hash;
 use crate::rules;
+use anyhow::{Context, Result, bail};
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::fs;
+use std::path::Path;
+use std::process::Command;
 
 pub const TIER1: &str = "tier1-portable-coreclr";
 pub const TIER2: &str = "tier2-pinvoke-shimmable";
@@ -538,4 +545,474 @@ pub fn build_dotnet_closure(snapshots: &[ManagedSnapshot]) -> Option<DotnetClosu
         total_pinvokes,
         total_ui_traces,
     })
+}
+
+pub fn empty_closure() -> DotnetClosureReport {
+    DotnetClosureReport {
+        total_assemblies: 0,
+        portable_percent: 0.0,
+        tier_counts: BTreeMap::new(),
+        assemblies: Vec::new(),
+        native_shims: Vec::new(),
+        ui_frameworks: Vec::new(),
+        graphics_frameworks: Vec::new(),
+        licensing_libraries: Vec::new(),
+        webview_frameworks: Vec::new(),
+        plugin_host_detected: false,
+        total_pinvokes: 0,
+        total_ui_traces: 0,
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoreClrAssemblyCheck {
+    pub assembly_name: String,
+    pub path: String,
+    pub sha256: String,
+    pub tier: String,
+    pub ok: bool,
+    pub exit_code: i32,
+    pub loaded_types: usize,
+    pub missing_assemblies: Vec<String>,
+    pub missing_types: Vec<String>,
+    pub missing_pinvokes: Vec<String>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CoreClrVerification {
+    pub schema_version: u32,
+    pub host_command: String,
+    pub tiers: String,
+    pub total_tested: usize,
+    pub loaded_count: usize,
+    pub min_loaded: usize,
+    pub passed: bool,
+    pub missing_assemblies: Vec<String>,
+    pub missing_types: Vec<String>,
+    pub missing_pinvokes: Vec<String>,
+    pub results: Vec<CoreClrAssemblyCheck>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DotnetProbeReport {
+    pub schema_version: u32,
+    pub input: String,
+    pub tiers: String,
+    pub selected_count: usize,
+    pub closure: DotnetClosureReport,
+    pub selected: Vec<AssemblyClosureEntry>,
+    pub emitted_host: Option<String>,
+    pub verification: Option<CoreClrVerification>,
+}
+
+pub fn select_probe_assemblies(
+    closure: &DotnetClosureReport,
+    tiers: &str,
+) -> Vec<AssemblyClosureEntry> {
+    closure
+        .assemblies
+        .iter()
+        .filter(|a| match tiers {
+            "tier1" => a.tier == TIER1,
+            "tier1-2" => a.tier == TIER1 || a.tier == TIER2,
+            _ => true,
+        })
+        .cloned()
+        .collect()
+}
+
+pub fn emit_coreclr_probe_host(dest: &Path) -> Result<String> {
+    fs::create_dir_all(dest)
+        .with_context(|| format!("create probe host directory {}", dest.display()))?;
+    let csproj = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+</Project>
+"#;
+    let program = r#"using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Runtime.Loader;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+if (args.Length < 1)
+{
+    Console.WriteLine(JsonSerializer.Serialize(new
+    {
+        ok = false,
+        loaded_types = 0,
+        missing_assemblies = Array.Empty<string>(),
+        missing_types = Array.Empty<string>(),
+        missing_pinvokes = Array.Empty<string>(),
+        error = "usage: CoreClrProbe <assembly.dll>"
+    }));
+    return 2;
+}
+
+var asmPath = Path.GetFullPath(args[0]);
+var shimDir = Environment.GetEnvironmentVariable("LA_SHIM_DIR");
+var missingAssemblies = new SortedSet<string>(StringComparer.Ordinal);
+var missingTypes = new SortedSet<string>(StringComparer.Ordinal);
+var missingPinvokes = new SortedSet<string>(StringComparer.Ordinal);
+
+void CollectMessage(string msg)
+{
+    foreach (Match m in Regex.Matches(msg, @"Could not load file or assembly '([^']+)'"))
+        missingAssemblies.Add(m.Groups[1].Value);
+    foreach (Match m in Regex.Matches(msg, @"Could not load type '([^']+)'"))
+        missingTypes.Add(m.Groups[1].Value);
+    foreach (Match m in Regex.Matches(msg, @"Unable to load (?:shared library|DLL) '([^']+)'"))
+        missingPinvokes.Add(m.Groups[1].Value);
+}
+
+var resolver = new AssemblyDependencyResolver(asmPath);
+var alc = new ProbeLoadContext(asmPath, resolver, shimDir, missingAssemblies, missingPinvokes);
+var loadedTypes = 0;
+string? error = null;
+var ok = true;
+
+try
+{
+    var asm = alc.LoadFromAssemblyPath(asmPath);
+    var types = asm.GetExportedTypes();
+    loadedTypes = types.Length;
+    if (loadedTypes == 0)
+    {
+        ok = false;
+        error = "assembly exported 0 types";
+    }
+}
+catch (ReflectionTypeLoadException ex)
+{
+    ok = false;
+    loadedTypes = ex.Types.Count(t => t != null);
+    foreach (var inner in ex.LoaderExceptions)
+    {
+        if (inner == null) continue;
+        CollectMessage(inner.Message);
+        if (inner is FileNotFoundException fnf && !string.IsNullOrEmpty(fnf.FileName))
+            missingAssemblies.Add(fnf.FileName);
+        if (inner is TypeLoadException tle && !string.IsNullOrEmpty(tle.TypeName))
+            missingTypes.Add(tle.TypeName);
+        if (inner is DllNotFoundException)
+            CollectMessage(inner.Message);
+    }
+    error = ex.Message;
+}
+catch (FileNotFoundException ex)
+{
+    ok = false;
+    if (!string.IsNullOrEmpty(ex.FileName))
+        missingAssemblies.Add(ex.FileName);
+    CollectMessage(ex.Message);
+    error = ex.Message;
+}
+catch (TypeLoadException ex)
+{
+    ok = false;
+    if (!string.IsNullOrEmpty(ex.TypeName))
+        missingTypes.Add(ex.TypeName);
+    CollectMessage(ex.Message);
+    error = ex.Message;
+}
+catch (DllNotFoundException ex)
+{
+    ok = false;
+    CollectMessage(ex.Message);
+    error = ex.Message;
+}
+catch (Exception ex)
+{
+    ok = false;
+    CollectMessage(ex.Message);
+    error = ex.Message;
+}
+
+Console.WriteLine(JsonSerializer.Serialize(new
+{
+    ok,
+    loaded_types = loadedTypes,
+    missing_assemblies = missingAssemblies.ToArray(),
+    missing_types = missingTypes.ToArray(),
+    missing_pinvokes = missingPinvokes.ToArray(),
+    error
+}));
+return ok ? 0 : 1;
+
+sealed class ProbeLoadContext : AssemblyLoadContext
+{
+    private readonly AssemblyDependencyResolver _resolver;
+    private readonly string _baseDir;
+    private readonly string? _shimDir;
+    private readonly SortedSet<string> _missingAssemblies;
+    private readonly SortedSet<string> _missingPinvokes;
+
+    public ProbeLoadContext(
+        string asmPath,
+        AssemblyDependencyResolver resolver,
+        string? shimDir,
+        SortedSet<string> missingAssemblies,
+        SortedSet<string> missingPinvokes) : base(isCollectible: true)
+    {
+        _resolver = resolver;
+        _baseDir = Path.GetDirectoryName(asmPath) ?? ".";
+        _shimDir = shimDir;
+        _missingAssemblies = missingAssemblies;
+        _missingPinvokes = missingPinvokes;
+    }
+
+    protected override Assembly? Load(AssemblyName assemblyName)
+    {
+        var resolved = _resolver.ResolveAssemblyToPath(assemblyName);
+        if (resolved != null && File.Exists(resolved))
+            return LoadFromAssemblyPath(resolved);
+        var sibling = Path.Combine(_baseDir, (assemblyName.Name ?? "") + ".dll");
+        if (File.Exists(sibling))
+            return LoadFromAssemblyPath(sibling);
+        if (!string.IsNullOrEmpty(assemblyName.FullName))
+            _missingAssemblies.Add(assemblyName.FullName);
+        return null;
+    }
+
+    protected override IntPtr LoadUnmanagedDll(string unmanagedDllName)
+    {
+        var resolved = _resolver.ResolveUnmanagedDllToPath(unmanagedDllName);
+        if (resolved != null && File.Exists(resolved))
+            return LoadUnmanagedDllFromPath(resolved);
+        if (!string.IsNullOrEmpty(_shimDir))
+        {
+            var stem = Path.GetFileNameWithoutExtension(unmanagedDllName).ToLowerInvariant();
+            foreach (var candidate in new[]
+            {
+                Path.Combine(_shimDir, unmanagedDllName),
+                Path.Combine(_shimDir, "libla_shim_" + stem + ".so"),
+                Path.Combine(_shimDir, "lib" + stem + ".so"),
+            })
+            {
+                if (File.Exists(candidate) && NativeLibrary.TryLoad(candidate, out var handle))
+                    return handle;
+            }
+        }
+        _missingPinvokes.Add(unmanagedDllName);
+        return IntPtr.Zero;
+    }
+}
+"#;
+    fs::write(dest.join("CoreClrProbe.csproj"), csproj)
+        .with_context(|| format!("write CoreClrProbe.csproj in {}", dest.display()))?;
+    fs::write(dest.join("Program.cs"), program)
+        .with_context(|| format!("write Program.cs in {}", dest.display()))?;
+    Ok(dest.display().to_string())
+}
+
+fn collect_json_strings(obj: &serde_json::Map<String, serde_json::Value>, key: &str, per: &mut BTreeSet<String>, all: &mut BTreeSet<String>) {
+    if let Some(arr) = obj.get(key).and_then(|v| v.as_array()) {
+        for item in arr {
+            if let Some(s) = item.as_str()
+                && !s.is_empty()
+            {
+                per.insert(s.to_string());
+                all.insert(s.to_string());
+            }
+        }
+    }
+}
+
+pub fn verify_coreclr_with_host(
+    selected: &[AssemblyClosureEntry],
+    base_path: &Path,
+    tiers: &str,
+    host_cmd: &str,
+    min_loaded: usize,
+    save_proof: Option<&Path>,
+) -> Result<CoreClrVerification> {
+    let argv = split_command_line(host_cmd);
+    if argv.is_empty() {
+        bail!("--verify-host command is empty");
+    }
+    let asm_re = Regex::new(r"Could not load file or assembly '([^']+)'").unwrap();
+    let type_re = Regex::new(r"Could not load type '([^']+)'").unwrap();
+    let pinvoke_re = Regex::new(r"Unable to load (?:shared library|DLL) '([^']+)'").unwrap();
+
+    let mut all_missing_asm = BTreeSet::new();
+    let mut all_missing_types = BTreeSet::new();
+    let mut all_missing_pinvokes = BTreeSet::new();
+    let mut results = Vec::new();
+    let mut loaded_count = 0usize;
+
+    for entry in selected {
+        if entry.path.contains('!') {
+            results.push(CoreClrAssemblyCheck {
+                assembly_name: entry.assembly_name.clone(),
+                path: entry.path.clone(),
+                sha256: String::new(),
+                tier: entry.tier.clone(),
+                ok: false,
+                exit_code: -1,
+                loaded_types: 0,
+                missing_assemblies: Vec::new(),
+                missing_types: Vec::new(),
+                missing_pinvokes: Vec::new(),
+                error: Some(
+                    "assembly is inside an archive; unpack first with linux-anything ingest --unpack <dir>"
+                        .to_string(),
+                ),
+            });
+            continue;
+        }
+        let asm_path = if base_path.is_file() {
+            base_path.to_path_buf()
+        } else {
+            base_path.join(&entry.path)
+        };
+        let sha256 = if asm_path.is_file() {
+            file_hash(&asm_path).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        let asm_str = asm_path.display().to_string();
+
+        let mut cmd = Command::new(&argv[0]);
+        let mut substituted = false;
+        for arg in &argv[1..] {
+            if arg.contains("{assembly}") {
+                cmd.arg(arg.replace("{assembly}", &asm_str));
+                substituted = true;
+            } else {
+                cmd.arg(arg);
+            }
+        }
+        if !substituted {
+            cmd.arg(&asm_str);
+        }
+
+        let output = cmd
+            .output()
+            .with_context(|| format!("execute CoreCLR probe host command '{}'", argv[0]))?;
+        let exit_code = output.status.code().unwrap_or(-1);
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        let combined = format!("{stdout}\n{stderr}");
+
+        let mut missing_asm = BTreeSet::new();
+        for cap in asm_re.captures_iter(&combined) {
+            missing_asm.insert(cap[1].to_string());
+            all_missing_asm.insert(cap[1].to_string());
+        }
+        let mut missing_types = BTreeSet::new();
+        for cap in type_re.captures_iter(&combined) {
+            missing_types.insert(cap[1].to_string());
+            all_missing_types.insert(cap[1].to_string());
+        }
+        let mut missing_pinvokes = BTreeSet::new();
+        for cap in pinvoke_re.captures_iter(&combined) {
+            missing_pinvokes.insert(cap[1].to_string());
+            all_missing_pinvokes.insert(cap[1].to_string());
+        }
+
+        let mut ok = output.status.success();
+        let mut loaded_types = usize::from(ok);
+        let mut error = None;
+
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(stdout.trim())
+            && let Some(obj) = v.as_object()
+        {
+            if let Some(flag) = obj.get("ok").and_then(|x| x.as_bool()) {
+                ok = ok && flag;
+            }
+            collect_json_strings(obj, "missing_assemblies", &mut missing_asm, &mut all_missing_asm);
+            collect_json_strings(obj, "missing_types", &mut missing_types, &mut all_missing_types);
+            collect_json_strings(
+                obj,
+                "missing_pinvokes",
+                &mut missing_pinvokes,
+                &mut all_missing_pinvokes,
+            );
+            if let Some(lt) = obj.get("loaded_types") {
+                if let Some(arr) = lt.as_array() {
+                    loaded_types = arr.len();
+                } else if let Some(n) = lt.as_u64() {
+                    loaded_types = n as usize;
+                } else {
+                    loaded_types = 0;
+                }
+                if loaded_types == 0 {
+                    ok = false;
+                    error = Some("host returned 0 loaded types".to_string());
+                }
+            } else if !ok {
+                loaded_types = 0;
+            }
+            if !ok && error.is_none() {
+                error = obj
+                    .get("error")
+                    .and_then(|x| x.as_str())
+                    .map(str::to_string);
+            }
+        } else if !ok {
+            let trimmed_err = stderr.trim();
+            let fallback = if !trimmed_err.is_empty() {
+                trimmed_err
+            } else {
+                stdout.trim()
+            };
+            error = Some(if !fallback.is_empty() {
+                fallback.to_string()
+            } else {
+                format!("host exited with code {exit_code}")
+            });
+            loaded_types = 0;
+        }
+
+        if ok {
+            loaded_count += 1;
+        }
+
+        results.push(CoreClrAssemblyCheck {
+            assembly_name: entry.assembly_name.clone(),
+            path: asm_str,
+            sha256,
+            tier: entry.tier.clone(),
+            ok,
+            exit_code,
+            loaded_types,
+            missing_assemblies: missing_asm.into_iter().collect(),
+            missing_types: missing_types.into_iter().collect(),
+            missing_pinvokes: missing_pinvokes.into_iter().collect(),
+            error,
+        });
+    }
+
+    let total_tested = results.len();
+    let passed = total_tested > 0 && loaded_count >= min_loaded;
+    let verification = CoreClrVerification {
+        schema_version: 1,
+        host_command: host_cmd.to_string(),
+        tiers: tiers.to_string(),
+        total_tested,
+        loaded_count,
+        min_loaded,
+        passed,
+        missing_assemblies: all_missing_asm.into_iter().collect(),
+        missing_types: all_missing_types.into_iter().collect(),
+        missing_pinvokes: all_missing_pinvokes.into_iter().collect(),
+        results,
+    };
+
+    if let Some(dest) = save_proof {
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+        {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(dest, serde_json::to_vec_pretty(&verification)?)
+            .with_context(|| format!("write CoreCLR verification proof {}", dest.display()))?;
+    }
+
+    Ok(verification)
 }
