@@ -313,7 +313,7 @@ fn tools(execute: bool) -> Vec<Tool> {
                 name: "plan",
                 description: "Refresh local migration state and reports",
                 argument: None,
-                flags: &[],
+                flags: &["from-ingest"],
                 required: &[],
             },
             Tool {
@@ -418,7 +418,7 @@ impl Tool {
             if let Some(root) = &policy.workspace_root
                 && matches!(
                     key.as_str(),
-                    "path" | "project" | "file" | "from" | "out" | "compile" | "pe" | "dir" | "binary" | "library" | "caller" | "source" | "sysroot" | "sdk" | "save-proof"
+                    "path" | "project" | "file" | "from" | "from-ingest" | "out" | "compile" | "pe" | "dir" | "binary" | "library" | "caller" | "source" | "sysroot" | "sdk" | "save-proof"
                 )
             {
                 let p = Path::new(s);

@@ -334,6 +334,21 @@ pub fn syntax(
                         | "Microsoft.Web.WebView2"
                         | "System.Windows.Controls.WebBrowser"
                         | "Playnite.SDK"
+                        | "DevExpress.XtraEditors"
+                        | "DevExpress.XtraBars"
+                        | "DevExpress.XtraGrid"
+                        | "DevExpress.XtraTreeList"
+                        | "DevExpress.XtraLayout"
+                        | "DevExpress.Utils"
+                        | "Telerik.WinControls"
+                        | "Infragistics.Win"
+                        | "Syncfusion.Windows.Forms"
+                        | "System.Drawing.Common"
+                        | "SharpDX.Direct3D11"
+                        | "SharpDX.DXGI"
+                        | "Vortice.Direct3D11"
+                        | "Vortice.DXGI"
+                        | "SlimDX.Direct3D11"
                 ) {
                     emit(node, name, "binding")
                 }
@@ -384,12 +399,22 @@ pub fn syntax(
 }
 
 fn dll(name: &str) -> Option<&'static str> {
-    match name.trim_end_matches(".dll") {
+    let stem = name.trim_end_matches(".dll");
+    match stem {
         "advapi32" => Some("advapi32.dll"),
         "user32" => Some("user32.dll"),
         "kernel32" => Some("kernel32.dll"),
         "webview2loader" => Some("WebView2Loader.dll"),
         "libcef" => Some("libcef.dll"),
+        "d3d11" => Some("d3d11.dll"),
+        "dxgi" => Some("dxgi.dll"),
+        "d3dcompiler_47" => Some("d3dcompiler_47.dll"),
+        "rlm" => Some("rlm.dll"),
+        "lmgr" => Some("lmgr.dll"),
+        _ if stem.starts_with("d3dcompiler_") => Some("d3dcompiler_47.dll"),
+        _ if crate::ingest::managed::is_versioned_lib(stem, "rlm") => Some("rlm.dll"),
+        _ if crate::ingest::managed::is_versioned_lib(stem, "lmgr") => Some("lmgr.dll"),
+        _ if stem.starts_with("hasp_windows") => Some("hasp_windows_x64.dll"),
         _ => None,
     }
 }
