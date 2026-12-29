@@ -96,6 +96,23 @@ fn tools(execute: bool) -> Vec<Tool> {
             required: &[],
         },
         Tool {
+            name: "dotnet-probe",
+            description: "Probe .NET closure assemblies against a live CoreCLR host and save SHA-256 verification receipts",
+            argument: Some("path"),
+            flags: if execute {
+                &[
+                    "tiers",
+                    "verify-host",
+                    "min-loaded",
+                    "save-proof",
+                    "emit-host",
+                ]
+            } else {
+                &["tiers"]
+            },
+            required: &[],
+        },
+        Tool {
             name: "traps",
             description: "Inspect semantic trap applicability, signals, checks and remediation",
             argument: None,
@@ -317,6 +334,13 @@ fn tools(execute: bool) -> Vec<Tool> {
                 required: &[],
             },
             Tool {
+                name: "scenario-scaffold",
+                description: "Scaffold validated starter scenario contracts from an ingest JSON report",
+                argument: None,
+                flags: &["from-ingest", "tool", "out", "overwrite"],
+                required: &["from-ingest"],
+            },
+            Tool {
                 name: "handoff",
                 description: "Write a local handoff",
                 argument: None,
@@ -357,7 +381,7 @@ impl Tool {
             .map(|k| {
                 (
                     k.into(),
-                    json!({"type":if matches!(k,"measure"|"unverified"|"preview"|"force"|"remove"|"allow-unsupported"|"require-sandbox"|"allow-ostree-unpack"|"fail-on-findings") {"boolean"} else {"string"}}),
+                    json!({"type":if matches!(k,"measure"|"unverified"|"preview"|"force"|"remove"|"allow-unsupported"|"require-sandbox"|"allow-ostree-unpack"|"fail-on-findings"|"overwrite") {"boolean"} else {"string"}}),
                 )
             })
             .collect();
@@ -375,6 +399,8 @@ impl Tool {
             cmd.args(["qualify", "report", "--json"]);
         } else if self.name == "qualify-verify" {
             cmd.args(["qualify", "verify", "--json"]);
+        } else if self.name == "scenario-scaffold" {
+            cmd.args(["scenario", "scaffold", "--json"]);
         } else {
             cmd.arg(self.name).arg("--json");
         }
@@ -401,6 +427,7 @@ impl Tool {
                     | "require-sandbox"
                     | "allow-ostree-unpack"
                     | "fail-on-findings"
+                    | "overwrite"
             ) {
                 if v.as_bool().context("expected a boolean")? {
                     cmd.arg(format!("--{key}"));
@@ -418,7 +445,7 @@ impl Tool {
             if let Some(root) = &policy.workspace_root
                 && matches!(
                     key.as_str(),
-                    "path" | "project" | "file" | "from" | "from-ingest" | "out" | "compile" | "pe" | "dir" | "binary" | "library" | "caller" | "source" | "sysroot" | "sdk" | "save-proof"
+                    "path" | "project" | "file" | "from" | "from-ingest" | "out" | "compile" | "pe" | "dir" | "binary" | "library" | "caller" | "source" | "sysroot" | "sdk" | "save-proof" | "emit-host"
                 )
             {
                 let p = Path::new(s);

@@ -621,7 +621,7 @@ pub fn audit_plugins(
     })
 }
 
-fn split_command_line(cmd: &str) -> Vec<String> {
+pub(crate) fn split_command_line(cmd: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
     let mut quote: Option<char> = None;

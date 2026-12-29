@@ -32,6 +32,8 @@ struct Spec {
     constraints: Vec<String>,
     plugins_dir: Option<String>,
     min_plugins_loaded: Option<usize>,
+    assemblies_dir: Option<String>,
+    min_assemblies_loaded: Option<usize>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -123,6 +125,10 @@ pub struct Task {
     pub plugins_dir: Option<String>,
     #[serde(skip)]
     pub min_plugins_loaded: usize,
+    #[serde(skip)]
+    pub assemblies_dir: Option<String>,
+    #[serde(skip)]
+    pub min_assemblies_loaded: usize,
     #[serde(skip)]
     pub fingerprint: String,
 }
@@ -352,6 +358,8 @@ pub fn build(state: &StateFile) -> Result<Plan> {
             note: state.notes.get(name).cloned(),
             plugins_dir: spec.plugins_dir.clone(),
             min_plugins_loaded: spec.min_plugins_loaded.unwrap_or(1),
+            assemblies_dir: spec.assemblies_dir.clone(),
+            min_assemblies_loaded: spec.min_assemblies_loaded.unwrap_or(1),
             ..Task::default()
         };
         let mut hashes = Map::new();
@@ -658,6 +666,85 @@ fn enforce_plugin_proof(task: &Task) -> Result<()> {
     Ok(())
 }
 
+fn enforce_coreclr_proof(task: &Task) -> Result<()> {
+    let Some(dir_raw) = task.assemblies_dir.as_deref() else {
+        return Ok(());
+    };
+    let proof_path = Path::new(".linux-anything/coreclr-verification.json");
+    ensure!(
+        proof_path.is_file(),
+        "missing .linux-anything/coreclr-verification.json for {}; run dotnet-probe {dir_raw} --verify-host <cmd> --save-proof .linux-anything/coreclr-verification.json",
+        task.id
+    );
+    let raw = fs::read(proof_path).context("read CoreCLR verification receipt")?;
+    let proof: crate::ingest::closure::CoreClrVerification =
+        serde_json::from_slice(&raw).context("parse CoreCLR verification receipt")?;
+    ensure!(
+        proof.schema_version == 1,
+        "CoreCLR verification receipt must have schema_version 1"
+    );
+    ensure!(
+        proof.passed && proof.loaded_count >= task.min_assemblies_loaded,
+        "CoreCLR verification failed for {}: {}/{} loaded (min {})",
+        task.id,
+        proof.loaded_count,
+        proof.total_tested,
+        task.min_assemblies_loaded
+    );
+    let dir = Path::new(dir_raw);
+    ensure!(
+        dir.is_dir(),
+        "assemblies_dir '{}' for task {} does not exist",
+        dir_raw,
+        task.id
+    );
+    let canon_dir = dir.canonicalize().context("canonicalize assemblies_dir")?;
+    let mut passing_in_dir = 0usize;
+    for rec in &proof.results {
+        let candidate = Path::new(&rec.path);
+        let rec_path = if candidate.is_file() {
+            candidate.to_path_buf()
+        } else if let Some(fname) = candidate.file_name() {
+            dir.join(fname)
+        } else {
+            bail!(
+                "assembly '{}' missing from '{}' since CoreCLR verification; re-run dotnet-probe --verify-host",
+                rec.path,
+                dir_raw
+            );
+        };
+        ensure!(
+            rec_path.is_file(),
+            "assembly '{}' missing from '{}' since CoreCLR verification; re-run dotnet-probe --verify-host",
+            rec.path,
+            dir_raw
+        );
+        let canon_rec = rec_path.canonicalize().context("canonicalize assembly path")?;
+        ensure!(
+            canon_rec.starts_with(&canon_dir),
+            "CoreCLR verification receipt entry '{}' is outside assemblies_dir '{}'",
+            rec.path,
+            dir_raw
+        );
+        let actual_sha = file_hash(&canon_rec)?;
+        ensure!(
+            rec.sha256 == actual_sha,
+            "assembly '{}' changed since CoreCLR verification (stale receipt); re-run dotnet-probe --verify-host",
+            rec.assembly_name
+        );
+        if rec.ok {
+            passing_in_dir += 1;
+        }
+    }
+    ensure!(
+        passing_in_dir >= task.min_assemblies_loaded,
+        "CoreCLR verification receipt has only {passing_in_dir} passing assemblies in '{}' (min {})",
+        dir_raw,
+        task.min_assemblies_loaded
+    );
+    Ok(())
+}
+
 pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
     if e.scope.is_none() || StateFile::enabled()? {
         enforce_no_production_stubs(Path::new("."))?;
@@ -704,6 +791,7 @@ pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
             );
         }
         enforce_plugin_proof(task)?;
+        enforce_coreclr_proof(task)?;
         ensure!(
             e.task_inputs.get(&task.id) == Some(&task.fingerprint),
             "stale inputs for {}. Replay again",
