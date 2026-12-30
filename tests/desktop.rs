@@ -549,6 +549,74 @@ target = {{ role = "button", name = "{button}" }}"#
         target_os = "linux",
         ignore = "requires a live graphical session with AT-SPI"
     )]
+    fn minimize_keeps_the_changed_crop_after_action_renumbering() {
+        let _session = SESSION.lock().unwrap_or_else(|p| p.into_inner());
+        let d = fixture();
+        let root = d.path();
+        build(root);
+        let scenario = fs::read_to_string("examples/desktop/checks/visual.toml").unwrap();
+        let redundant = r#"action="wait"
+target={role="window",name="Local Notes"}
+ms=50
+[[steps.actions]]
+"#;
+        fs::write(
+            root.join(DOCUMENT),
+            scenario.replacen(
+                "action = \"observe\"",
+                &format!("{redundant}action = \"observe\""),
+                1,
+            ),
+        )
+        .unwrap();
+        let tint = match std::env::consts::OS {
+            "windows" => "tint",
+            "macos" => "mac-tint",
+            _ => "linux-tint",
+        };
+        cli(
+            root,
+            &["record", "--profile", APP.original, "--id", "reference"],
+            0,
+        );
+        let bad = cli(
+            root,
+            &[
+                "replay",
+                "--baseline",
+                "reference",
+                "--build",
+                tint,
+                "--id",
+                "different",
+            ],
+            1,
+        );
+        assert_eq!(bad["differences"][0]["field"], "desktop/2/visual");
+        let reduced = cli(
+            root,
+            &[
+                "minimize",
+                "different",
+                "--out",
+                "reduced.toml",
+                "--budget",
+                "8",
+            ],
+            0,
+        );
+        assert_eq!(reduced["after"]["actions"], 2);
+        assert_eq!(reduced["reduced_field"], "desktop/1/visual");
+        let output = fs::read_to_string(root.join("reduced.toml")).unwrap();
+        assert!(!output.contains("wait") && output.contains("visual"));
+        cli(root, &["gate", "--run", "different"], 1);
+    }
+
+    #[test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "requires a live graphical session with AT-SPI"
+    )]
     fn a_desktop_contract_cannot_be_satisfied_by_launch_only_or_removed_after_recording() {
         let _session = SESSION.lock().unwrap_or_else(|p| p.into_inner());
         let d = fixture();
