@@ -499,6 +499,76 @@ target = {{ role = "button", name = "{button}" }}"#
         target_os = "linux",
         ignore = "requires a live graphical session with AT-SPI"
     )]
+    fn command_credit_requires_unique_observed_effects() {
+        let _session = SESSION.lock().unwrap_or_else(|p| p.into_inner());
+        let d = fixture();
+        let root = d.path();
+        build(root);
+        fs::copy("examples/desktop/checks/fidelity.toml", root.join(DOCUMENT)).unwrap();
+        fs::create_dir(root.join("upstream")).unwrap();
+        fs::write(
+            root.join("upstream/Commands.xaml"),
+            r#"<Window><CommandBinding Command="Open"/><CommandBinding Command="Save"/></Window>"#,
+        )
+        .unwrap();
+        cli(root, &["parity", "--init", "upstream"], 0);
+        let path = root.join("parity.json");
+        let mut rows: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let mut mappings = serde_json::json!({});
+        let mut second = String::new();
+        for (key, row) in rows.as_object_mut().unwrap() {
+            row["cases"] = serde_json::json!(["desktop.fidelity"]);
+            row["interaction"] = serde_json::json!({"case":"desktop.fidelity","step":1,"action":2});
+            mappings[key] = serde_json::json!({"path":APP.binary,"strategy":"reimplemented"});
+            if row["source"]["name"] == "Save" {
+                second = key.clone();
+            }
+        }
+        fs::write(&path, rows.to_string()).unwrap();
+        let err = cli(
+            root,
+            &["record", "--profile", APP.original, "--id", "duplicate"],
+            2,
+        );
+        assert!(
+            err["reason"]
+                .as_str()
+                .unwrap()
+                .contains("duplicate interaction credit"),
+            "{err}"
+        );
+        rows[&second]["interaction"]["action"] = 3.into();
+        fs::write(&path, rows.to_string()).unwrap();
+        fs::write(root.join("parity-map.json"), mappings.to_string()).unwrap();
+        cli(
+            root,
+            &["record", "--profile", APP.original, "--id", "source"],
+            0,
+        );
+        cli(
+            root,
+            &[
+                "replay",
+                "--baseline",
+                "source",
+                "--build",
+                APP.candidate,
+                "--id",
+                "port",
+            ],
+            0,
+        );
+        let result = cli(root, &["coverage", "--run", "port"], 0);
+        assert_eq!(result["counts"]["verified"], 1, "{result}");
+        assert_eq!(result["counts"]["exercised"], 1, "{result}");
+        cli(root, &["gate", "--run", "port"], 3);
+    }
+
+    #[test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "requires a live graphical session with AT-SPI"
+    )]
     fn visual_replay_detects_changed_background() {
         let _session = SESSION.lock().unwrap_or_else(|p| p.into_inner());
         let d = fixture();

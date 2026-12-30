@@ -12,6 +12,19 @@ Run `linux-anything parity --init ORIGINAL` in the scenario workspace. Review th
 
 Commit the reviewed file and use the same bytes when recording and replaying. The original recording pins its digest. Preserve the original recording separately. Changing the requirements requires a new review and recording.
 
+### Prove individual commands
+
+For each `command`, `shortcut` or `drop` requirement, pin an `interaction` alongside `cases`. For example, the first step in [the fidelity example](../examples/desktop/checks/fidelity.toml) invokes Open as its second action.
+
+```json
+{
+  "cases": ["desktop.fidelity"],
+  "interaction": {"case": "desktop.fidelity", "step": 1, "action": 2}
+}
+```
+
+Use one-based indices. Observe the same target before and after the action. The selected action has to cause a visible change in both recordings, with no intervening input. Compare exact RGB crops or accessible values, enabled state or read-only state. A passive observation cannot earn invocation credit. A shortcut must match the key combination and a drop requires a drag. Two commands cannot claim the same activation. A command and its shortcut can share one demonstration. Missing or unproven effects remain exercised at best. Check that the chosen action genuinely implements the named feature when reviewing the original contract.
+
 ## Map the Linux implementation
 
 Create `parity-map.json` keyed by the IDs in the reviewed file. A mapping may name an implementation file or explain a blocker. For example, given two reviewed keys `theme` and `camera` the file could contain
