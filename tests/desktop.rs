@@ -45,7 +45,16 @@ fn validate_before_starting_an_application() {
     let path = d.path().join(DOCUMENT);
     let original = fs::read_to_string(&path).unwrap();
     cli(d.path(), &["scenario", "check"], 0);
+    for key in ["PageUp", "PageDown"] {
+        let changed = original.replace("key = \"F2\"", &format!("key = \"{key}\""));
+        assert_ne!(changed, original);
+        fs::write(&path, changed).unwrap();
+        cli(d.path(), &["scenario", "check"], 0);
+    }
     for bad in [
+        format!("binary_files = {{ '../outside.bin' = 'AQ==' }}\n{original}"),
+        format!("binary_files = {{ 'bad.bin' = '!!' }}\n{original}"),
+        format!("binary_files = {{ 'notes.txt' = 'AQ==' }}\n{original}"),
         original.replace(", \"desktop\",", ","),
         original.replace("\"desktop\", \"filesystem\"", "\"desktop\", \"library\""),
         original.replace("key = \"F2\"", "key = \"Alt+Tab\""),
@@ -64,6 +73,57 @@ fn validate_before_starting_an_application() {
         cli(d.path(), &["scenario", "check"], 2);
     }
     assert!(!d.path().join(".linux-anything").exists());
+}
+
+#[test]
+fn encoder_only_evidence_never_certifies_a_declared_desktop_app() {
+    let project = tempfile::tempdir().unwrap();
+    let root = project.path();
+    fs::create_dir(root.join("scenarios")).unwrap();
+    let binary = env!("CARGO_BIN_EXE_linux-anything");
+    fs::write(root.join("linux-anything.toml"), format!(
+        "[desktop]\nrequired_cases=['desktop.launch']\n[profiles.original]\nprogram='{binary}'\ntool='worker'\n"
+    )).unwrap();
+    fs::write(
+        root.join("scenarios/process.toml"),
+        r#"
+id="worker.help"
+capability="worker"
+observers=["process"]
+[[steps]]
+run=["worker","--help"]
+expect_exit=0
+"#,
+    )
+    .unwrap();
+    cli(root, &["record", "--id", "reference"], 0);
+    cli(
+        root,
+        &["replay", "--baseline", "reference", "--build", "original"],
+        0,
+    );
+    let gate = cli(root, &["gate"], 3);
+    assert!(gate["reason"].as_str().unwrap().contains("desktop.launch"));
+    assert_eq!(cli(root, &["report"], 3)["status"], "unverified");
+    cli(root, &["plan"], 0);
+    cli(
+        root,
+        &[
+            "replay",
+            "--baseline",
+            "reference",
+            "--build",
+            "original",
+            "--case",
+            "worker",
+        ],
+        0,
+    );
+    cli(root, &["gate"], 3);
+    cli(root, &["gate", "--scope", "worker"], 0);
+    let status = cli(root, &["status"], 0);
+    assert_eq!(status["verified"], 1);
+    assert_eq!(status["tasks"].as_array().unwrap().len(), 2);
 }
 
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
@@ -191,6 +251,13 @@ mod native {
         let _session = SESSION.lock().unwrap_or_else(|p| p.into_inner());
         let first = fixture();
         let second = fixture();
+        for root in [first.path(), second.path()] {
+            fs::copy(
+                "examples/desktop/checks/fidelity.toml",
+                root.join("scenarios/fidelity.toml"),
+            )
+            .unwrap();
+        }
         build(first.path());
         let root = second.path();
         fs::copy(first.path().join(APP.binary), root.join(APP.binary)).unwrap();
@@ -246,7 +313,8 @@ mod native {
             ],
             0,
         );
-        cli(root, &["gate"], 0);
+        let gate = cli(root, &["gate"], 0);
+        assert_eq!(gate["desktop_coverage"]["missing"], serde_json::json!([]));
         assert_eq!(cli(root, &["status"], 0)["verified"], 1);
         let path = root.join(DOCUMENT);
         fs::write(
@@ -384,6 +452,14 @@ target = {{ role = "button", name = "{button}" }}"#
             &["replay", "--baseline", "pixels", "--build", APP.candidate],
             0,
         );
+        let incomplete = cli(root, &["gate"], 3);
+        assert!(
+            incomplete["reason"]
+                .as_str()
+                .unwrap()
+                .contains("incomplete desktop fidelity")
+        );
+        assert_eq!(cli(root, &["status"], 0)["verified"], 0);
         let tint = match std::env::consts::OS {
             "windows" => "tint",
             "macos" => "mac-tint",
@@ -395,6 +471,93 @@ target = {{ role = "button", name = "{button}" }}"#
             1,
         );
         assert_eq!(bad["differences"][0]["field"], "desktop/1/visual");
+    }
+
+    #[test]
+    #[cfg_attr(
+        target_os = "linux",
+        ignore = "requires a live graphical session with AT-SPI"
+    )]
+    fn a_desktop_contract_cannot_be_satisfied_by_launch_only_or_removed_after_recording() {
+        let _session = SESSION.lock().unwrap_or_else(|p| p.into_inner());
+        let d = fixture();
+        let root = d.path();
+        build(root);
+        fs::remove_file(root.join("migration.toml")).unwrap();
+        let config = root.join("linux-anything.toml");
+        let profiles = fs::read_to_string(&config).unwrap();
+        let declared = format!("{profiles}\n[desktop]\nrequired_cases=['desktop.launch']\n");
+        fs::write(&config, &declared).unwrap();
+        fs::write(
+            root.join(DOCUMENT),
+            r#"
+id="desktop.launch"
+capability="launch"
+observers=["process","desktop"]
+[[steps]]
+run=["notes"]
+expect_exit=0
+[[steps.actions]]
+action="observe"
+target={role="window",name="Local Notes"}
+[[steps.actions]]
+action="close"
+target={role="window",name="Local Notes"}
+"#,
+        )
+        .unwrap();
+        cli(
+            root,
+            &["record", "--profile", APP.original, "--id", "launch"],
+            0,
+        );
+        let replay = ["replay", "--baseline", "launch", "--build", APP.candidate];
+        let result = cli(root, &replay, 0);
+        assert!(
+            result["desktop_coverage"]["missing"]
+                .as_array()
+                .unwrap()
+                .len()
+                >= 4
+        );
+        assert!(
+            cli(root, &["gate"], 3)["reason"]
+                .as_str()
+                .unwrap()
+                .contains("keyboard action")
+        );
+        fs::write(config, profiles).unwrap();
+        assert!(
+            cli(root, &replay, 3)["reason"]
+                .as_str()
+                .unwrap()
+                .contains("contract differs")
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn visual_replay_waits_for_initial_solid_window_to_paint() {
+        let _session = SESSION.lock().unwrap_or_else(|p| p.into_inner());
+        let d = fixture();
+        let root = d.path();
+        build(root);
+        fs::copy("examples/desktop/checks/visual.toml", root.join(DOCUMENT)).unwrap();
+        let config = root.join("linux-anything.toml");
+        let profiles = fs::read_to_string(&config).unwrap();
+        fs::write(
+            config,
+            format!(
+                "{profiles}\n[profiles.delayed]\nprogram = './LocalNotes.exe'\ntool = 'notes'\nargs = ['--delayed-tint']\n"
+            ),
+        )
+        .unwrap();
+        cli(root, &["record", "--profile", "tint", "--id", "ready"], 0);
+        cli(
+            root,
+            &["replay", "--baseline", "ready", "--build", "delayed"],
+            0,
+        );
     }
 }
 

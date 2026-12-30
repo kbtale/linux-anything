@@ -78,6 +78,7 @@ fn process_case(id: String, capability: &str, run: Vec<String>) -> Case {
         fixture: "fresh-profile".to_string(),
         required: true,
         observers: vec!["process".to_string()],
+        binary_files: Default::default(),
         files: Default::default(),
         steps: vec![Step {
             effects: Vec::new(),
@@ -186,6 +187,7 @@ pub fn from_ingest(
             fixture: "fresh-profile".to_string(),
             required: true,
             observers: vec!["process".to_string(), "graphics".to_string()],
+            binary_files: Default::default(),
             files: Default::default(),
             steps: vec![Step {
                 effects: Vec::new(),
@@ -350,6 +352,7 @@ pub fn from_ingest(
                 fixture: "fresh-profile".to_string(),
                 required: true,
                 observers: vec!["process".to_string(), "desktop".to_string()],
+                binary_files: Default::default(),
                 files: Default::default(),
                 steps: vec![Step {
                     effects: Vec::new(),
@@ -393,6 +396,7 @@ pub fn from_ingest(
             fixture: "fresh-profile".to_string(),
             required: true,
             observers: vec!["process".to_string(), "desktop".to_string()],
+            binary_files: Default::default(),
             files: Default::default(),
             steps: vec![Step {
                 effects: Vec::new(),

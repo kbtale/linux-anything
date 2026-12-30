@@ -174,7 +174,7 @@ fn report(run: Option<&str>) -> Result<(u8, Value)> {
     Ok((
         code,
         json!({
-            "status":status,"comparison":details["status"],"scope":e.scope,
+            "status":status,"desktop_coverage":details["desktop_coverage"],"comparison":details["status"],"scope":e.scope,
             "source":provenance(&base)?,"candidate":provenance(&e)?,
             "video":details["video"],"source_video":super::video::summary(&base),"media":details["media"],"source_media":super::audio::summary(&base),"graphics":details["graphics"],"source_graphics":super::graphics::summary(&base),"multimedia":details["multimedia"],"source_multimedia":super::multimedia::summary(&base),"enterprise":details["enterprise"],"source_enterprise":super::enterprise::summary(&base),"hardware":details["hardware"],"source_hardware":super::hw_obs::summary(&base),"cases":cases,"fallback_count":details["fallback_count"],"resources":details["resources"],
             "reason":eligibility.err().map(|e|format!("{e:#}")),

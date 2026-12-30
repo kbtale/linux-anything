@@ -246,12 +246,31 @@ impl Driver {
                     ..
                 } => {
                     let hwnd = e.CurrentNativeWindowHandle()?;
-                    thread::sleep(Duration::from_millis(100));
-                    ensure!(
-                        owned(hwnd, self.pid),
-                        "window changed before visual observation"
-                    );
-                    frame.rgb = Some(capture(hwnd, region)?);
+                    let deadline =
+                        Instant::now() + self.remaining()?.min(Duration::from_millis(1500));
+                    let mut previous = None;
+                    loop {
+                        thread::sleep(Duration::from_millis(100).min(self.remaining()?));
+                        ensure!(
+                            owned(hwnd, self.pid),
+                            "window changed before visual observation"
+                        );
+                        let rgb = capture(hwnd, region)?;
+                        let stable = previous.as_ref() == Some(&rgb);
+                        let pixels = region.rgb(&rgb)?;
+                        let uniform = pixels
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .all(|pixel| pixel == &pixels[..3]);
+                        if (stable && !uniform)
+                            || Instant::now() + Duration::from_millis(125) >= deadline
+                        {
+                            frame.rgb = Some(rgb);
+                            break;
+                        }
+                        previous = Some(rgb);
+                    }
                 }
                 Action::Observe { .. } => {}
                 Action::Invoke { .. } => {
@@ -345,8 +364,10 @@ pub fn drive(
 
 fn capture(hwnd: HWND, region: &super::visual::Region) -> Result<String> {
     use windows_sys::Win32::{
-        Foundation::RECT, Graphics::Gdi::*, Storage::Xps::PrintWindow,
-        UI::WindowsAndMessaging::GetClientRect,
+        Foundation::RECT,
+        Graphics::Gdi::*,
+        Storage::Xps::{PW_CLIENTONLY, PrintWindow},
+        UI::WindowsAndMessaging::{GetClientRect, PW_RENDERFULLCONTENT},
     };
     unsafe {
         let mut rect = RECT::default();
@@ -380,7 +401,7 @@ fn capture(hwnd: HWND, region: &super::visual::Region) -> Result<String> {
         let old = SelectObject(dc, bitmap);
         let result = if !old.is_null()
             && !data.is_null()
-            && PrintWindow(hwnd.0, dc, 1) != 0
+            && PrintWindow(hwnd.0, dc, PW_CLIENTONLY | PW_RENDERFULLCONTENT) != 0
             && GdiFlush() != 0
         {
             let pixels = std::slice::from_raw_parts(data.cast::<u8>(), w * h * 4);

@@ -16,6 +16,16 @@ class Editor : Form {
         this.mode = mode;
         Text = "Local Notes";
         if (mode == "--tint") BackColor = Color.Firebrick;
+        if (mode == "--delayed-tint") {
+            var paint = new Timer { Interval = 450 };
+            paint.Tick += delegate {
+                paint.Stop();
+                BackColor = Color.Firebrick;
+                Refresh();
+                paint.Dispose();
+            };
+            Shown += delegate { paint.Start(); };
+        }
         ClientSize = new Size(480, 112);
         ShowInTaskbar = false;
         StartPosition = FormStartPosition.CenterScreen;

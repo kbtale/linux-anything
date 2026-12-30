@@ -67,6 +67,8 @@ fn unique<T>(found: &mut Option<T>, value: T) -> Result<()> {
 
 fn virtual_key(key: &str) -> Option<u16> {
     Some(match key {
+        "PageUp" => 116,
+        "PageDown" => 121,
         "Home" => 115,
         "End" => 119,
         "Left" => 123,
@@ -145,6 +147,8 @@ mod tests {
     fn all_supported_keys_have_distinct_mac_codes() {
         let mut codes = std::collections::BTreeSet::new();
         for k in [
+            "PageUp",
+            "PageDown",
             "Home",
             "End",
             "Left",

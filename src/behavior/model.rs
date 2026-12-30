@@ -121,6 +121,11 @@ pub fn safe_path(s: &str) -> Result<()> {
 #[serde(deny_unknown_fields)]
 struct Config {
     profiles: BTreeMap<String, Profile>,
+    desktop: Option<super::desktop::fidelity::Contract>,
+}
+
+pub(crate) fn desktop_contract() -> Result<Option<super::desktop::fidelity::Contract>> {
+    Ok(toml::from_str::<Config>(&fs::read_to_string("linux-anything.toml")?)?.desktop)
 }
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -203,7 +208,16 @@ impl Profile {
         let environment =
             INHERITED.map(|key| std::env::var_os(key).map(|s| digest(s.as_encoded_bytes())));
         if cases.iter().any(|case| case.observes("desktop")) {
-            return hash(&(self, hashes, environment, super::desktop_environment()));
+            return hash(&(
+                self,
+                hashes,
+                environment,
+                super::desktop_environment(),
+                desktop_contract()?,
+            ));
+        }
+        if let Some(contract) = desktop_contract()? {
+            return hash(&(self, hashes, environment, contract));
         }
         hash(&(self, hashes, environment))
     }
@@ -239,6 +253,8 @@ pub struct Case {
     pub observers: Vec<String>,
     #[serde(default)]
     pub files: Map,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub binary_files: Map,
     pub steps: Vec<Step>,
 }
 fn fresh() -> String {
@@ -327,6 +343,14 @@ impl Case {
         );
         for path in self.files.keys() {
             safe_path(path)?
+        }
+        for (path, encoded) in &self.binary_files {
+            safe_path(path)?;
+            ensure!(
+                !self.files.contains_key(path),
+                "duplicate fixture path {path}"
+            );
+            decode(encoded).with_context(|| format!("invalid binary fixture {path}"))?;
         }
         super::service::check(self)?;
         super::desktop::check(self)?;
@@ -423,6 +447,8 @@ pub struct Observation {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Evidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) desktop_contract: Option<super::desktop::fidelity::Contract>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub task_inputs: Map,
     pub schema_version: u32,
