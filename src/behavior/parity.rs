@@ -1,3 +1,4 @@
+mod interaction;
 use super::{
     model::*,
     storage,
@@ -17,6 +18,7 @@ struct Requirement {
     source: Feature,
     sha256: String,
     cases: Vec<String>,
+    interaction: Option<interaction::Interaction>,
 }
 
 type Contract = BTreeMap<String, Requirement>;
@@ -67,7 +69,8 @@ pub(super) fn init(source: &Path) -> Result<Value> {
                 Requirement {
                     source,
                     sha256,
-                    cases: vec![]
+                    cases: vec![],
+                    interaction: None,
                 }
             )
             .is_none(),
@@ -110,6 +113,7 @@ fn inputs(candidate: bool) -> Result<Option<Inputs>> {
             id(case)?
         }
     }
+    interaction::validate(&rows)?;
     let mut mappings = Port::new();
     let mut contents = Map::new();
     let mut mapping = None;
@@ -188,9 +192,7 @@ fn appropriate(feature: &Feature, case: &Case) -> bool {
         "format" => case.observes("filesystem") || case.observes("multimedia"),
         "background" => case.observes("service") || case.observes("ipc"),
         "workflow" => true,
-        "shortcut" => actions().any(|a|matches!(a,Action::Key{key,..}|Action::Chord{key,..} if key.eq_ignore_ascii_case(&feature.name.replace(' ',"")))),
-        "drop"=> actions().any(|a|matches!(a,Action::Pointer{gesture:super::desktop::interaction::Gesture::Drag{..},..})),
-        "command" => actions().any(|a|matches!(a,Action::Key{..}|Action::Chord{..}|Action::Invoke{..}|Action::Pointer{..})),
+        "shortcut" | "drop" | "command" => case.observes("desktop"),
         _ => actions()
             .filter_map(Action::region)
             .any(|r| r.max_changed_pixels == 0 && r.channel_tolerance == 0),
@@ -223,6 +225,7 @@ pub(crate) fn summary(evidence: Option<&Evidence>) -> Result<Option<Value>> {
     };
     let mut failed = std::collections::BTreeSet::new();
     let mut eligible = false;
+    let mut demonstrated = std::collections::BTreeSet::new();
     let mut tracked = std::collections::BTreeSet::new();
     if let Some(e) = evidence {
         ensure!(
@@ -253,6 +256,11 @@ pub(crate) fn summary(evidence: Option<&Evidence>) -> Result<Option<Value>> {
                     .to_owned(),
             );
         }
+        for (key, row) in &input.rows {
+            if interaction::demonstrated(row, &base) && interaction::demonstrated(row, e) {
+                demonstrated.insert(key);
+            }
+        }
         eligible = diff["fallback_count"] == 0 && super::desktop::fidelity::enforce(e).is_ok();
     }
     let mut counts = BTreeMap::<&str, usize>::new();
@@ -282,6 +290,7 @@ pub(crate) fn summary(evidence: Option<&Evidence>) -> Result<Option<Value>> {
             "implemented"
         } else if eligible
             && tracked_file
+            && demonstrated.contains(key)
             && !matches!(strategy, Some("unreviewed_substitution" | "modified"))
             && row.cases.iter().all(|id| {
                 observed
@@ -294,7 +303,18 @@ pub(crate) fn summary(evidence: Option<&Evidence>) -> Result<Option<Value>> {
             "exercised"
         };
         *counts.entry(state).or_default() += 1;
-        rows.push(json!({"id":key,"feature":row.source,"state":state,"strategy":strategy,"tracked":tracked_file,"path":m.and_then(|v|v.path.as_ref()),"cases":row.cases,"blocked":blocker}));
+        rows.push(json!({
+            "id": key,
+            "feature": row.source,
+            "state": state,
+            "strategy": strategy,
+            "interaction": row.interaction,
+            "interaction_proven": row.interaction.as_ref().map(|_|demonstrated.contains(key)),
+            "tracked": tracked_file,
+            "path": m.and_then(|v|v.path.as_ref()),
+            "cases": row.cases,
+            "blocked": blocker
+        }));
     }
     Ok(Some(
         json!({"counts":counts,"features":rows,"total":rows.len(),"complete":counts.get("verified")==Some(&rows.len()),"contract_sha256":input.stamp.contract}),
