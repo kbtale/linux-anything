@@ -1,0 +1,21 @@
+id = "desktop.catalog"
+capability = "desktop"
+observers = ["process","desktop","filesystem"]
+files = { "notes.txt" = "Port this" }
+
+[[steps]]
+run = ["notes"]
+expect_exit = 0
+
+[[steps.actions]]
+action = "observe"
+target = {role="edit",name="Document"}
+expect_value = ""
+
+[[steps.actions]]
+action = "catalog"
+target = {role="window",name="Local Notes"}
+
+[[steps.actions]]
+action = "close"
+target = {role="window",name="Local Notes"}

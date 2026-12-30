@@ -50,3 +50,25 @@ linux-anything report --run linux --format markdown > report.md
 Open the HTML offline. Move the slider across a recorded crop or turn on the difference view. Coordinates in the JSON bounds are relative to the crop. The page also gives window coordinates. Counts include every pixel change and separately count changes outside the scenario tolerance. The pattern is a geometric hint, never an explanation of cause. The visual command uses the comparison exit status. Only the gate checks eligibility.
 
 HTML includes recorded pixels. Review screenshots, case names, blockers, font data and locale before sharing. No viewer service is needed. Reports identify both builds by digest and show the runner version. They retain nonzero status on failed, unverified or stale runs. Older recordings can lack rendering data. Linux collects available session, scaling and fontconfig settings and optional X11 root dimensions. Windows records available display, smoothing, theme, locale and system font information. These hints neither normalize images nor excuse differences.
+
+## Record interaction, then observe its consequences
+
+Windows UI Automation and Linux X11 support `catalog`, `resize`, `pointer` and `chord`. A catalog records the sorted names of visible, enabled buttons belonging to a window, including duplicates. Put one catalog after the observation you want to repeat. Inspect it before choosing any button, particularly in apps that modify files or send data.
+
+```sh
+linux-anything inspect buttons --case desktop.catalog
+linux-anything scenario interact --recording buttons --case desktop.catalog --button Open --id desktop.open --out scenarios/open.toml
+```
+
+This creates a new scenario from the approved local case. It replaces the catalog with a unique, window-scoped invocation and repeats the preceding observation afterwards. Review the result, record it twice using the normal record command, and replay it on the candidate. No button is pressed during generation. See [catalog.toml](../examples/desktop/checks/catalog.toml) and [pointer.toml](../examples/desktop/checks/pointer.toml).
+
+| Action | Additional fields |
+| --- | --- |
+| `wait` | `ms` from 1 through 5000, subject to the step timeout |
+| `resize` | Window client `width` and `height` from 32 through 8192 |
+| `pointer` | Client `x` and `y`, plus a `gesture` table |
+| `chord` | `key` such as `Ctrl+A`, `Shift+Right`, `Shift+Tab` or `Ctrl+Shift+Left` |
+
+Pointer kinds include `hover`, `click`, `double`, `right`, `drag` with destination x and y, `hold` with 1 to 2000 ms, and `wheel` with signed ticks up to 16. Use window names to resolve modal dialogs. Unsupported actions fail preflight on Wayland and macOS. Timed waits work on all desktop backends.
+
+Use an isolated desktop. Windows pointer messages target the owned control at the given client location. Applications that require hardware or raw input may ignore them. Keyboard chords require foreground focus. X11 uses XTEST and checks the active window owner. Clipboard chords interact with the session clipboard. Use the [clipboard fixture](../examples/desktop/checks/clipboard.toml) only in a disposable session. The [X11 test](../tests/linux-desktop/gestures.sh) runs it alongside catalog and pointer scenarios. A gesture alone does not prove its effect. Assert an accessible value, file or image afterwards.

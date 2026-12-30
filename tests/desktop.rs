@@ -450,6 +450,48 @@ target = {{ role = "button", name = "{button}" }}"#
             &["replay", "--baseline", "click", "--build", APP.candidate],
             0,
         );
+        fs::copy("examples/desktop/checks/catalog.toml", root.join(DOCUMENT)).unwrap();
+        cli(
+            root,
+            &["record", "--profile", APP.original, "--id", "catalog"],
+            0,
+        );
+        cli(
+            root,
+            &[
+                "scenario",
+                "interact",
+                "--recording",
+                "catalog",
+                "--case",
+                "desktop.catalog",
+                "--button",
+                "Open",
+                "--id",
+                "desktop.open",
+                "--out",
+                "scenarios/open.toml",
+            ],
+            0,
+        );
+        cli(
+            root,
+            &[
+                "record",
+                "--profile",
+                APP.original,
+                "--case",
+                "desktop.open",
+                "--id",
+                "generated",
+            ],
+            0,
+        );
+        let result = cli(root, &["inspect", "generated"], 0);
+        assert_eq!(
+            result["steps"][0]["observation"]["desktop"][2]["value"],
+            "Port this"
+        );
     }
 
     #[test]
