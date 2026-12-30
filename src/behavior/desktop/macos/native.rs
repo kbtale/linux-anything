@@ -356,6 +356,10 @@ impl Driver<'_> {
                 thread::sleep(Duration::from_millis(100));
                 frame.rgb = Some(capture(self.pid, &frame.name, region)?);
             }
+            Action::Wait { ms, .. } => thread::sleep(Duration::from_millis((*ms).into())),
+            Action::Resize { .. } | Action::Chord { .. } | Action::Pointer { .. } => {
+                anyhow::bail!("extended input unavailable on macOS")
+            }
             Action::Observe { .. } => {}
             Action::Key { key, .. } => {
                 self.focus(&e, t)?;

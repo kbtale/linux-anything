@@ -73,7 +73,7 @@ pub(crate) fn assess(e: &Evidence) -> Result<Option<Coverage>> {
                     windows.insert(window.clone());
                 }
                 match a {
-                    Action::Key { key, .. } => {
+                    Action::Key { key, .. } | Action::Chord { key, .. } => {
                         out.shortcuts.insert(key.clone());
                         if pending.is_some() {
                             previous
@@ -91,7 +91,11 @@ pub(crate) fn assess(e: &Evidence) -> Result<Option<Coverage>> {
                         boundary = frame.action;
                         pending = Some((false, frame.name.as_str()));
                     }
-                    Action::Type { .. } | Action::Close { .. } => {
+                    Action::Wait { .. } => {}
+                    Action::Pointer { .. }
+                    | Action::Resize { .. }
+                    | Action::Type { .. }
+                    | Action::Close { .. } => {
                         previous.clear();
                         pending = None;
                     }

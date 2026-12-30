@@ -55,6 +55,13 @@ pub fn available(case: &Case) -> Result<()> {
     );
     if session == "wayland" {
         for a in case.steps.iter().flat_map(|s| &s.actions) {
+            ensure!(
+                !matches!(
+                    a,
+                    Action::Resize { .. } | Action::Chord { .. } | Action::Pointer { .. }
+                ),
+                "extended pointer, resize and chord input requires X11"
+            );
             if matches!(a, Action::Key { .. }) {
                 ensure!(
                     matches!(

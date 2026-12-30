@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) mod fidelity;
 
+mod interaction;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(any(target_os = "macos", test))]
@@ -39,6 +40,25 @@ pub struct Target {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Action {
+    Wait {
+        target: Target,
+        ms: u16,
+    },
+    Resize {
+        target: Target,
+        width: u16,
+        height: u16,
+    },
+    Chord {
+        target: Target,
+        key: String,
+    },
+    Pointer {
+        target: Target,
+        x: u16,
+        y: u16,
+        gesture: interaction::Gesture,
+    },
     Observe {
         target: Target,
         expect_value: Option<String>,
@@ -65,7 +85,11 @@ pub enum Action {
 impl Action {
     pub fn target(&self) -> &Target {
         match self {
-            Self::Observe { target, .. }
+            Self::Wait { target, .. }
+            | Self::Resize { target, .. }
+            | Self::Chord { target, .. }
+            | Self::Pointer { target, .. }
+            | Self::Observe { target, .. }
             | Self::Key { target, .. }
             | Self::Type { target, .. }
             | Self::Invoke { target }
@@ -172,6 +196,10 @@ pub fn check(case: &Case) -> Result<()> {
                 r.check()?;
             }
             match a {
+                Action::Wait { .. }
+                | Action::Resize { .. }
+                | Action::Chord { .. }
+                | Action::Pointer { .. } => interaction::check(a)?,
                 Action::Close { .. } => ensure!(
                     t.role == Role::Window && i + 1 == step.actions.len(),
                     "only the last action may close a window"
@@ -221,6 +249,13 @@ pub fn available(case: &Case) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     if case.observes("desktop") {
+        ensure!(
+            !case.steps.iter().flat_map(|s| &s.actions).any(|a| matches!(
+                a,
+                Action::Resize { .. } | Action::Chord { .. } | Action::Pointer { .. }
+            )),
+            "extended input requires Windows or X11"
+        );
         macos::native::require_access()?;
     }
     Ok(())

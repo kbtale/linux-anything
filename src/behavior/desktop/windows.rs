@@ -16,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod input;
 struct Apartment;
 impl Drop for Apartment {
     fn drop(&mut self) {
@@ -267,6 +268,16 @@ impl Driver {
                         }
                         previous = Some(rgb);
                     }
+                }
+                Action::Wait { ms, .. } => {
+                    thread::sleep(Duration::from_millis((*ms).into()).min(self.remaining()?))
+                }
+                Action::Resize { width, height, .. } => {
+                    self.resize(e.CurrentNativeWindowHandle()?, *width, *height)?
+                }
+                Action::Chord { key, .. } => self.chord(e.CurrentNativeWindowHandle()?, key)?,
+                Action::Pointer { x, y, gesture, .. } => {
+                    self.pointer(e.CurrentNativeWindowHandle()?, *x, *y, gesture)?
                 }
                 Action::Observe { .. } => {}
                 Action::Invoke { .. } => {
