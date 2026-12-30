@@ -357,7 +357,10 @@ impl Driver<'_> {
                 frame.rgb = Some(capture(self.pid, &frame.name, region)?);
             }
             Action::Wait { ms, .. } => thread::sleep(Duration::from_millis((*ms).into())),
-            Action::Resize { .. } | Action::Chord { .. } | Action::Pointer { .. } => {
+            Action::Catalog { .. }
+            | Action::Resize { .. }
+            | Action::Chord { .. }
+            | Action::Pointer { .. } => {
                 anyhow::bail!("extended input unavailable on macOS")
             }
             Action::Observe { .. } => {}

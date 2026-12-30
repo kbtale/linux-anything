@@ -91,7 +91,7 @@ pub(crate) fn assess(e: &Evidence) -> Result<Option<Coverage>> {
                         boundary = frame.action;
                         pending = Some((false, frame.name.as_str()));
                     }
-                    Action::Wait { .. } => {}
+                    Action::Catalog { .. } | Action::Wait { .. } => {}
                     Action::Pointer { .. }
                     | Action::Resize { .. }
                     | Action::Type { .. }

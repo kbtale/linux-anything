@@ -188,9 +188,9 @@ fn appropriate(feature: &Feature, case: &Case) -> bool {
         "format" => case.observes("filesystem") || case.observes("multimedia"),
         "background" => case.observes("service") || case.observes("ipc"),
         "workflow" => true,
-        "command" | "shortcut" | "drop" => {
-            actions().any(|a| matches!(a, Action::Key { .. } | Action::Invoke { .. }))
-        }
+        "shortcut" => actions().any(|a|matches!(a,Action::Key{key,..}|Action::Chord{key,..} if key.eq_ignore_ascii_case(&feature.name.replace(' ',"")))),
+        "drop"=> actions().any(|a|matches!(a,Action::Pointer{gesture:super::desktop::interaction::Gesture::Drag{..},..})),
+        "command" => actions().any(|a|matches!(a,Action::Key{..}|Action::Chord{..}|Action::Invoke{..}|Action::Pointer{..})),
         _ => actions()
             .filter_map(Action::region)
             .any(|r| r.max_changed_pixels == 0 && r.channel_tolerance == 0),

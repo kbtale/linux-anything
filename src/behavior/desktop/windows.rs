@@ -204,6 +204,7 @@ impl Driver {
                 enabled,
                 value: None,
                 read_only: None,
+                buttons: None,
                 rgb: None,
             };
             ensure!(frame.name.len() <= 4096, "oversized accessibility label");
@@ -278,6 +279,33 @@ impl Driver {
                 Action::Chord { key, .. } => self.chord(e.CurrentNativeWindowHandle()?, key)?,
                 Action::Pointer { x, y, gesture, .. } => {
                     self.pointer(e.CurrentNativeWindowHandle()?, *x, *y, gesture)?
+                }
+                Action::Catalog { .. } => {
+                    let all = e.FindAll(TreeScope_Descendants, &self.api.CreateTrueCondition()?)?;
+                    let count = all.Length()?;
+                    ensure!((0..=4096).contains(&count), "desktop tree exceeds limit");
+                    let mut names = vec![];
+                    let button = Target {
+                        role: Role::Button,
+                        name: None,
+                        id: None,
+                        window: None,
+                    };
+                    for i in 0..count {
+                        self.remaining()?;
+                        let node = all.GetElement(i)?;
+                        if self.matches(&node, &button)?
+                            && node.CurrentIsEnabled()?.as_bool()
+                            && !node.CurrentIsPassword()?.as_bool()
+                        {
+                            let name = node.CurrentName()?.to_string();
+                            if super::label(&name) {
+                                names.push(name)
+                            }
+                        }
+                    }
+                    names.sort();
+                    frame.buttons = Some(names)
                 }
                 Action::Observe { .. } => {}
                 Action::Invoke { .. } => {

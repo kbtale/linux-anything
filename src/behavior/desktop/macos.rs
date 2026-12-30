@@ -54,6 +54,7 @@ impl Control {
             enabled: self.enabled,
             value: None,
             read_only: None,
+            buttons: None,
             rgb: None,
         })
     }

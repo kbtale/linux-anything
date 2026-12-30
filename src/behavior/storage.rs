@@ -129,6 +129,7 @@ target={role="window",name="Notes"}
                     enabled: true,
                     value: Some("dark".into()),
                     read_only: Some(false),
+                    buttons: None,
                     rgb: None,
                 },
                 Frame {
@@ -139,6 +140,7 @@ target={role="window",name="Notes"}
                     enabled: true,
                     value: None,
                     read_only: None,
+                    buttons: None,
                     rgb: None,
                 },
             ],

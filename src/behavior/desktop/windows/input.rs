@@ -105,8 +105,16 @@ impl Driver {
             Ok(p)
         };
         let start = point(x, y)?;
-        let hit=unsafe{WindowFromPoint(::windows::Win32::Foundation::POINT{x:start.x,y:start.y})};
-        ensure!(owned(hit,self.pid)&&unsafe{GetAncestor(hit,GA_ROOT)}==hwnd,"pointer target is obscured");
+        let hit = unsafe {
+            WindowFromPoint(::windows::Win32::Foundation::POINT {
+                x: start.x,
+                y: start.y,
+            })
+        };
+        ensure!(
+            owned(hit, self.pid) && unsafe { GetAncestor(hit, GA_ROOT) } == hwnd,
+            "pointer target is obscured"
+        );
         let mut dest = hwnd;
         let local = |w: HWND, mut p: POINT| -> Result<POINT> {
             ensure!(

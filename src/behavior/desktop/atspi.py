@@ -377,7 +377,22 @@ class Desktop:
         require(enabled or kind == "observe", "desktop target disabled")
         frame = dict(action=index, role=target["role"], name=node.get_name() or "",
                      id=target.get("id"), enabled=enabled, value=None, read_only=None)
-        if kind == "pointer":
+        if kind == "catalog":
+            names = []
+            queue = deque(children(win, 4096))
+            remaining = 4096
+            while queue:
+                self.live()
+                control = queue.popleft()
+                remaining -= 1
+                require(control.get_process_id() == self.pid, "foreign control")
+                if self.match(control, {"role": "button"}) and has(control, S.ENABLED) and has(control, S.SENSITIVE) and not secure(control):
+                    name = control.get_name() or ""
+                    if name.strip() and len(name.encode()) <= 512:
+                        names.append(name)
+                queue.extend(children(control, remaining - len(queue)))
+            frame["buttons"] = sorted(names)
+        elif kind == "pointer":
             self.pointer(win, action)
         elif kind == "resize":
             self.resize(win, action["width"], action["height"])
