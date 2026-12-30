@@ -239,15 +239,18 @@ fn capture(
             if baseline.is_none() {
                 compare::assertions(c, &again)?;
             }
+            let changes = compare::diff(c, &first, &again)?;
             ensure!(
-                compare::diff(c, &first, &again)?.is_empty(),
-                "unstable {} in {}",
+                changes.is_empty(),
+                "unstable {} in {} at step {} ({})",
                 if baseline.is_none() {
                     "original"
                 } else {
                     "candidate"
                 },
-                c.id
+                c.id,
+                changes[0].step,
+                changes[0].field
             );
             for (o, mut repeat) in first.iter_mut().zip(again) {
                 ensure!(

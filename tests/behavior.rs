@@ -255,6 +255,10 @@ fn timeout_overflow_and_unstable_capture_never_commit() {
             result["reason"].as_str().unwrap().contains(reason),
             "{result}"
         );
+        if reason == "unstable" {
+            let message = result["reason"].as_str().unwrap();
+            assert!(message.contains("step 1 (stdout"), "{message}");
+        }
         assert!(!p.join(".linux-anything/run-bad.json").exists());
     }
 }

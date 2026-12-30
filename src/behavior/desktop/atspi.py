@@ -19,6 +19,7 @@ ROLES = {
     "text": (R.LABEL, R.STATIC, R.PARAGRAPH),
 }
 KEYS = {
+    "PageUp": 0xff55, "PageDown": 0xff56,
     "Home": 0xff50, "End": 0xff57, "Left": 0xff51, "Up": 0xff52,
     "Right": 0xff53, "Down": 0xff54, "Delete": 0xffff, "Enter": 0xff0d,
     "Escape": 0xff1b, "Tab": 0xff09, "Backspace": 0xff08,
@@ -187,7 +188,7 @@ class Desktop:
                 self.x.sync()
         elif os.environ["LA_WAYLAND_INPUT"] == "wtype":
             self.focused(node, win)
-            key = {"Enter": "Return", "Backspace": "BackSpace"}.get(name, name)
+            key = {"Enter": "Return", "Backspace": "BackSpace", "PageUp": "Page_Up", "PageDown": "Page_Down"}.get(name, name)
             subprocess.run(["/usr/bin/wtype", "-k", key], check=True)
         else:
             portal = self.get_portal()

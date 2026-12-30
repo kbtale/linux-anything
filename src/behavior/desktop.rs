@@ -103,6 +103,8 @@ fn function_number(key: &str) -> Option<usize> {
 }
 pub fn keycode(key: &str) -> Option<usize> {
     Some(match key {
+        "PageUp" => 0x21,
+        "PageDown" => 0x22,
         "Home" => 0x24,
         "End" => 0x23,
         "Left" => 0x25,
