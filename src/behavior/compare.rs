@@ -156,6 +156,13 @@ pub fn diff(c: &Case, a: &[Observation], b: &[Observation]) -> Result<Vec<Differ
             {
                 add(&field("visual"), expected, observed)
             }
+            if left.buttons != right.buttons {
+                add(
+                    &field("buttons"),
+                    preview(&serde_json::to_vec(&left.buttons)?),
+                    preview(&serde_json::to_vec(&right.buttons)?),
+                )
+            }
             if left.name != right.name {
                 add(
                     &field("name"),

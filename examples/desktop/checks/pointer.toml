@@ -1,0 +1,42 @@
+id = "desktop.pointer"
+capability = "desktop"
+observers = ["process","desktop","filesystem"]
+files = { "notes.txt" = "Port this" }
+
+[[steps]]
+run = ["notes","--visible"]
+expect_exit = 0
+
+[[steps.actions]]
+action = "resize"
+target = {role="window",name="Local Notes"}
+width = 520
+height = 160
+
+[[steps.actions]]
+action = "wait"
+target = {role="window",name="Local Notes"}
+ms = 180
+
+[[steps.actions]]
+action = "pointer"
+target = {role="window",name="Local Notes"}
+x = 45
+y = 78
+gesture = {kind="hover"}
+
+[[steps.actions]]
+action = "pointer"
+target = {role="window",name="Local Notes"}
+x = 45
+y = 78
+gesture = {kind="click"}
+
+[[steps.actions]]
+action = "observe"
+target = {role="edit",name="Document"}
+expect_value = "Port this"
+
+[[steps.actions]]
+action = "close"
+target = {role="window",name="Local Notes"}

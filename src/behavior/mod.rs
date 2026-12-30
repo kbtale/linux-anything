@@ -6,10 +6,11 @@ mod multimedia;
 mod video;
 pub use audio::devices as audio_devices;
 mod compare;
-mod diagnostics;
 pub(crate) mod desktop;
+mod diagnostics;
 pub mod discovery;
 pub(crate) mod exercise;
+mod interact;
 mod metrics;
 pub(crate) mod model;
 pub(crate) mod parity;
@@ -139,6 +140,19 @@ pub enum Action {
 }
 #[derive(Subcommand)]
 pub enum Scenario {
+    #[command(about = "Generate an invocation scenario from a recorded button inventory")]
+    Interact {
+        #[arg(long)]
+        recording: String,
+        #[arg(long)]
+        case: String,
+        #[arg(long)]
+        button: String,
+        #[arg(long)]
+        id: String,
+        #[arg(long)]
+        out: PathBuf,
+    },
     #[command(about = "Validate an ID, a capability or all local scenarios")]
     Check { scope: Option<String> },
     #[command(about = "List local contracts, required observers and step counts")]
@@ -407,6 +421,16 @@ impl Action {
                     json!({"status":"valid","cases":list.len(),"case_ids":list.iter().map(|c|&c.id).collect::<Vec<_>>()}),
                 ))
             }
+            Self::Scenario {
+                action:
+                    Scenario::Interact {
+                        recording,
+                        case,
+                        button,
+                        id,
+                        out,
+                    },
+            } => Ok((0, interact::generate(recording, case, button, id, out)?)),
             Self::Scenario {
                 action: Scenario::List { scope },
             } => {

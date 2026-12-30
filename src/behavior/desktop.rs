@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) mod fidelity;
 
+pub(super) mod interaction;
 #[cfg(target_os = "linux")]
 pub(crate) mod linux;
 #[cfg(any(target_os = "macos", test))]
@@ -39,6 +40,28 @@ pub struct Target {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq, Clone)]
 #[serde(tag = "action", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Action {
+    Catalog {
+        target: Target,
+    },
+    Wait {
+        target: Target,
+        ms: u16,
+    },
+    Resize {
+        target: Target,
+        width: u16,
+        height: u16,
+    },
+    Chord {
+        target: Target,
+        key: String,
+    },
+    Pointer {
+        target: Target,
+        x: u16,
+        y: u16,
+        gesture: interaction::Gesture,
+    },
     Observe {
         target: Target,
         expect_value: Option<String>,
@@ -65,7 +88,12 @@ pub enum Action {
 impl Action {
     pub fn target(&self) -> &Target {
         match self {
-            Self::Observe { target, .. }
+            Self::Catalog { target }
+            | Self::Wait { target, .. }
+            | Self::Resize { target, .. }
+            | Self::Chord { target, .. }
+            | Self::Pointer { target, .. }
+            | Self::Observe { target, .. }
             | Self::Key { target, .. }
             | Self::Type { target, .. }
             | Self::Invoke { target }
@@ -85,6 +113,8 @@ impl Action {
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Frame {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub buttons: Option<Vec<String>>,
     pub action: usize,
     pub role: Role,
     pub name: String,
@@ -172,6 +202,13 @@ pub fn check(case: &Case) -> Result<()> {
                 r.check()?;
             }
             match a {
+                Action::Wait { .. }
+                | Action::Resize { .. }
+                | Action::Chord { .. }
+                | Action::Pointer { .. } => interaction::check(a)?,
+                Action::Catalog { .. } => {
+                    ensure!(t.role == Role::Window, "catalog requires a window")
+                }
                 Action::Close { .. } => ensure!(
                     t.role == Role::Window && i + 1 == step.actions.len(),
                     "only the last action may close a window"
@@ -221,6 +258,16 @@ pub fn available(case: &Case) -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     if case.observes("desktop") {
+        ensure!(
+            !case.steps.iter().flat_map(|s| &s.actions).any(|a| matches!(
+                a,
+                Action::Catalog { .. }
+                    | Action::Resize { .. }
+                    | Action::Chord { .. }
+                    | Action::Pointer { .. }
+            )),
+            "extended input requires Windows or X11"
+        );
         macos::native::require_access()?;
     }
     Ok(())
@@ -245,6 +292,13 @@ pub fn validate(s: &Step, frames: &[Frame]) -> Result<()> {
                 && a.captures_value() == f.read_only.is_some()
                 && f.value.as_ref().is_none_or(|v| v.len() <= 65536),
             "missing, oversized or unexpected edit evidence"
+        );
+        ensure!(
+            matches!(a, Action::Catalog { .. }) == f.buttons.is_some()
+                && f.buttons
+                    .as_ref()
+                    .is_none_or(|v| v.len() <= 4096 && v.is_sorted() && v.iter().all(|s| label(s))),
+            "invalid desktop button inventory"
         );
         match (a.region(), &f.rgb) {
             (Some(region), Some(rgb)) => {

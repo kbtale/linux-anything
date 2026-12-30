@@ -1,0 +1,79 @@
+id = "desktop.clipboard"
+capability = "desktop"
+observers = ["process","desktop","filesystem"]
+files = { "notes.txt" = "Port this" }
+
+[[steps]]
+run = ["notes"]
+expect_exit = 0
+
+[[steps.actions]]
+action = "invoke"
+target = {role="button",name="Open"}
+
+[[steps.actions]]
+action = "observe"
+target = {role="edit",name="Document"}
+expect_value = "Port this"
+
+[[steps.actions]]
+action = "pointer"
+target = {role="window",name="Local Notes"}
+x=24
+y=30
+gesture = {kind="drag",x=70,y=30}
+
+[[steps.actions]]
+action = "pointer"
+target = {role="window",name="Local Notes"}
+x=34
+y=30
+gesture = {kind="double"}
+
+[[steps.actions]]
+action = "pointer"
+target = {role="window",name="Local Notes"}
+x=28
+y=30
+gesture = {kind="hold",ms=130}
+
+[[steps.actions]]
+action = "pointer"
+target = {role="window",name="Local Notes"}
+x=380
+y=87
+gesture = {kind="wheel",ticks=-1}
+
+[[steps.actions]]
+action = "chord"
+target = {role="edit",name="Document"}
+key="Ctrl+A"
+
+[[steps.actions]]
+action = "chord"
+target = {role="edit",name="Document"}
+key="Ctrl+C"
+
+[[steps.actions]]
+action = "key"
+target = {role="edit",name="Document"}
+key="Backspace"
+
+[[steps.actions]]
+action = "observe"
+target = {role="edit",name="Document"}
+expect_value = ""
+
+[[steps.actions]]
+action = "chord"
+target = {role="edit",name="Document"}
+key="Ctrl+V"
+
+[[steps.actions]]
+action = "observe"
+target = {role="edit",name="Document"}
+expect_value = "Port this"
+
+[[steps.actions]]
+action = "close"
+target = {role="window",name="Local Notes"}

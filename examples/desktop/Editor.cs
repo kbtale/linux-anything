@@ -15,6 +15,7 @@ class Editor : Form {
     Editor(string mode) {
         this.mode = mode;
         Text = "Local Notes";
+        TopMost = Array.IndexOf(Environment.GetCommandLineArgs(), "--visible") >= 0;
         if (mode == "--tint") BackColor = Color.Firebrick;
         if (mode == "--delayed-tint") {
             var paint = new Timer { Interval = 450 };
