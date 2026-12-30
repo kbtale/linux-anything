@@ -95,6 +95,8 @@ fn report_never_promotes_a_run_and_preserves_historical_diffs() {
     }
     json(p, &["record", "--profile", "plist", "--id", "base"], 0);
     json(p, &["replay", "--baseline", "base", "--id", "good"], 0);
+    let html = run(p, &["report", "--format", "html"], 0);
+    assert!(html.contains("application/json") && html.contains("linux-anything replay --baseline"));
     let report = json(p, &["report"], 0);
     assert_eq!(report["candidate"]["id"], "good");
     assert_eq!(report["source"]["runner"], env!("CARGO_PKG_VERSION"));

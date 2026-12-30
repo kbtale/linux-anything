@@ -38,3 +38,15 @@ Run `linux-anything coverage --surface` before replay and `linux-anything covera
 | verified | All linked required cases matched with the expected observers, current inputs and eligible evidence |
 
 UI requirements need desktop interaction or strict visual evidence. Settings, formats and background work require relevant observers. A complete gate requires every requirement, even when a replay is scoped. The map and implementation hashes are pinned to the replay. Changing them makes old evidence stale. An opt-in project cannot remove the contract and replay its original recording.
+
+## Diagnose and share a replay
+
+```sh
+linux-anything visual diff --run linux --out comparison.html
+linux-anything report --run linux --format html > report.html
+linux-anything report --run linux --format markdown > report.md
+```
+
+Open the HTML offline. Move the slider across a recorded crop or turn on the difference view. Coordinates in the JSON bounds are relative to the crop. The page also gives window coordinates. Counts include every pixel change and separately count changes outside the scenario tolerance. The pattern is a geometric hint, never an explanation of cause. The visual command uses the comparison exit status. Only the gate checks eligibility.
+
+HTML includes recorded pixels. Review screenshots, case names, blockers, font data and locale before sharing. No viewer service is needed. Reports identify both builds by digest and show the runner version. They retain nonzero status on failed, unverified or stale runs. Older recordings can lack rendering data. Linux collects available session, scaling and fontconfig settings and optional X11 root dimensions. Windows records available display, smoothing, theme, locale and system font information. These hints neither normalize images nor excuse differences.
