@@ -77,6 +77,7 @@ pub enum Action {
 #[derive(ValueEnum, Clone, Copy)]
 pub enum Format {
     Markdown,
+    Html,
     Json,
     Junit,
 }
@@ -154,7 +155,7 @@ fn inspect(run: &str, case: Option<&str>, step: Option<usize>) -> Result<Value> 
     Ok(json!({"run":provenance(&e)?,"baseline":e.baseline,"scope":e.scope,"steps":rows}))
 }
 
-fn report(run: Option<&str>) -> Result<(u8, Value)> {
+fn report(run: Option<&str>, images: bool) -> Result<(u8, Value)> {
     let name = match run {
         Some(s) => s.to_owned(),
         None => storage::last()?,
@@ -166,8 +167,35 @@ fn report(run: Option<&str>) -> Result<(u8, Value)> {
             .context("report requires a replay ID")?,
     )?;
     let (comparison, details) = verdict(&e, &base)?;
+    let visual = super::diagnostics::analyze(&e, &base, images)?;
+    let mut reproduce = vec![
+        format!(
+            "linux-anything replay --baseline {} --build {}{} --id reproduced",
+            base.id,
+            e.profile,
+            e.scope
+                .as_ref()
+                .map(|s| format!(" --case {s}"))
+                .unwrap_or_default()
+        ),
+        format!(
+            "linux-anything gate --run reproduced{}",
+            e.scope
+                .as_ref()
+                .map(|s| format!(" --scope {s}"))
+                .unwrap_or_default()
+        ),
+    ];
+    if e.repetitions > 2 {
+        reproduce[0].push_str(" --measure");
+    }
     let freshness = current(&e, &base);
     let stale = freshness.is_err();
+    let preservation = if !stale && e.parity.is_some() {
+        super::parity::summary(Some(&e))?
+    } else {
+        None
+    };
     let eligibility = freshness.and_then(|_| {
         ensure!(
             details["fallback_count"] == 0,
@@ -203,6 +231,7 @@ fn report(run: Option<&str>) -> Result<(u8, Value)> {
     Ok((
         code,
         json!({
+            "preservation":preservation,"visual":visual,"reproduce":reproduce,
             "status":status,"desktop_coverage":details["desktop_coverage"],"comparison":details["status"],"scope":e.scope,
             "source":provenance(&base)?,"candidate":provenance(&e)?,
             "video":details["video"],"source_video":super::video::summary(&base),"media":details["media"],"source_media":super::audio::summary(&base),"graphics":details["graphics"],"source_graphics":super::graphics::summary(&base),"multimedia":details["multimedia"],"source_multimedia":super::multimedia::summary(&base),"enterprise":details["enterprise"],"source_enterprise":super::enterprise::summary(&base),"hardware":details["hardware"],"source_hardware":super::hw_obs::summary(&base),"cases":cases,"fallback_count":details["fallback_count"],"resources":details["resources"],
@@ -286,6 +315,47 @@ fn render(v: &Value, format: Format) {
             }
         );
     }
+    if let Some(reason) = v["reason"].as_str() {
+        println!("\nGate detail\n\n    {}", reason.escape_debug());
+    }
+    println!("\n## Evidence\n");
+    for side in ["source", "candidate"] {
+        let profile = &v[side];
+        println!(
+            "- {side} · {} {} · runner {} · build `{}`",
+            profile["os"],
+            profile["arch"],
+            profile["runner"],
+            profile["build"].as_str().unwrap_or_default()
+        );
+    }
+    if let Some(rows) = v["preservation"]["features"].as_array() {
+        println!("\n## Application coverage\n");
+        for row in rows {
+            println!(
+                "    {}  {}  {}  {}  {}",
+                row["id"], row["feature"]["name"], row["strategy"], row["state"], row["blocked"]
+            );
+        }
+    }
+    if let Some(regions) = v["visual"]["regions"].as_array().filter(|r| !r.is_empty()) {
+        println!("\n## Rendering\n");
+        for side in ["source_environment", "candidate_environment"] {
+            println!("    {side}  {}", v["visual"][side]);
+        }
+        for row in regions {
+            println!(
+                "    {} step {} action {}  {} changed  peak {}  bounds {}",
+                row["case"], row["step"], row["action"], row["changed"], row["peak"], row["bounds"]
+            );
+        }
+    }
+    println!(
+        "\n## Reproduce\n\nWith the original baseline imported and both profiles configured\n"
+    );
+    for cmd in v["reproduce"].as_array().unwrap() {
+        println!("    {}", cmd.as_str().unwrap())
+    }
     println!(
         "\nRun {} for expected and observed values.",
         text("inspect")
@@ -359,7 +429,10 @@ impl Action {
                 summary["observer"] = json!(observer);
                 (0, summary)
             }
-            Self::Report { run, .. } => report(run.as_deref())?,
+            Self::Report { run, format } => report(
+                run.as_deref(),
+                matches!(format, Format::Html) && !json_output,
+            )?,
         };
         result["schema_version"] = json!(1);
         if json_output
@@ -381,7 +454,11 @@ impl Action {
                 eprintln!("warning {w}");
             }
         } else if let Self::Report { format, .. } = self {
-            render(&result, *format)
+            if matches!(format, Format::Html) {
+                println!("{}", super::diagnostics::html(&result)?);
+            } else {
+                render(&result, *format)
+            }
         } else if let Some(items) = result["features"].as_array() {
             println!("{} features | {}", items.len(), result["counts"]);
             for row in items {
