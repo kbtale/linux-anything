@@ -1,3 +1,4 @@
+mod declarations;
 use super::{model::digest, storage};
 use anyhow::{Context, Result, ensure};
 use roxmltree::Document;
@@ -50,6 +51,7 @@ impl Source<'_> {
     }
     fn markup(&mut self, xml: &str, ext: &str) -> Result<()> {
         let doc = Document::parse(xml)?;
+        let breaks: Vec<_> = xml.match_indices('\n').map(|(at, _)| at).collect();
         let framework = match ext {
             "ui" if doc.root_element().has_tag_name("ui") => "Qt",
             "ui" => "GTK",
@@ -57,7 +59,7 @@ impl Source<'_> {
             _ => "WPF",
         };
         for node in doc.descendants().filter(|n| n.is_element()) {
-            let line = doc.text_pos_at(node.range().start).row;
+            let line = breaks.partition_point(|&at| at < node.range().start) as u32 + 1;
             let tag = node.tag_name().name();
             let attr = |name| {
                 node.attributes()
@@ -202,7 +204,7 @@ pub(super) fn scan(root: &Path) -> Result<Inventory> {
             .unwrap_or("")
             .to_ascii_lowercase();
         let markup = matches!(ext.as_str(), "xaml" | "ui" | "settings");
-        if !markup {
+        if !markup && !declarations::accepts(&ext) {
             continue;
         }
         if entry.metadata()?.len() > 8 * 1024 * 1024 {
@@ -219,7 +221,9 @@ pub(super) fn scan(root: &Path) -> Result<Inventory> {
             file: &file,
             rows: &mut out.features,
         };
-        if let Err(err) = src.markup(text, &ext) {
+        if !markup {
+            src.declarations(text, &ext);
+        } else if let Err(err) = src.markup(text, &ext) {
             out.warnings.push(format!("{file} {err}"))
         }
     }
