@@ -169,6 +169,104 @@ class Desktop:
             self.portal = Portal(self.end)
         return self.portal
 
+    def chord(self, node, win, key):
+        from Xlib import X
+        from Xlib.ext import xtest
+        self.focused(node, win)
+        title = win.get_name()
+        modifiers = {"Ctrl": 0xffe3, "Shift": 0xffe1, "Alt": 0xffe9}
+        parts = key.split("+")
+        main = parts.pop()
+        symbols = [modifiers[name] for name in parts]
+        symbols.append(KEYS[main] if main in KEYS else ord(main.lower()))
+        codes = [self.x.keysym_to_keycode(sym) for sym in symbols]
+        require(all(codes), "unmapped key in chord")
+        pressed = []
+        self.x.grab_server()
+        try:
+            self.xwindow(title)
+            mask = self.x.screen().root.query_pointer().mask
+            require(not mask & (X.ShiftMask | X.ControlMask | X.Mod1Mask | X.Mod4Mask), "physical modifier held")
+            for code in codes:
+                xtest.fake_input(self.x, X.KeyPress, code)
+                pressed.append(code)
+        finally:
+            for code in reversed(pressed):
+                xtest.fake_input(self.x, X.KeyRelease, code)
+            self.x.ungrab_server()
+            self.x.sync()
+
+    def pointer(self, win, action):
+        from Xlib import X
+        from Xlib.ext import xtest
+        title = win.get_name()
+        root = self.x.screen().root
+        window = self.xwindow(title)
+        size = window.get_geometry()
+
+        def point(pos):
+            x, y = pos["x"], pos["y"]
+            require(0 <= x < size.width and 0 <= y < size.height, "pointer outside window")
+            pt = root.translate_coords(window, x, y)
+            require(0 <= pt.x < root.get_geometry().width and 0 <= pt.y < root.get_geometry().height,
+                    "pointer outside screen")
+            return pt.x, pt.y
+
+        def move(x, y):
+            xtest.fake_input(self.x, X.MotionNotify, x=x, y=y)
+            current = root
+            for _ in range(32):
+                current = current.query_pointer().child
+                if current == window:
+                    return
+                require(current, "pointer obscured by another window")
+            raise RuntimeError("pointer owner not found")
+
+        event = action["gesture"]
+        kind = event["kind"]
+        x, y = point(action)
+        end = point(event) if kind == "drag" else None
+        button = 3 if kind == "right" else 1
+        repeat = 2 if kind == "double" else 1
+        if kind == "wheel":
+            repeat = abs(event["ticks"])
+            button = 4 if event["ticks"] > 0 else 5
+        for _ in range(repeat):
+            self.x.grab_server()
+            try:
+                self.xwindow(title)
+                move(x, y)
+                if kind == "hover":
+                    return
+                xtest.fake_input(self.x, X.ButtonPress, button)
+            finally:
+                self.x.ungrab_server()
+                self.x.sync()
+            try:
+                if kind == "hold":
+                    require(self.end - time.monotonic() > event["ms"]/1000 + 0.1, "insufficient hold time")
+                    time.sleep(event["ms"]/1000)
+                if end:
+                    for step in range(1, 13):
+                        self.live()
+                        self.xwindow(title)
+                        move(x + (end[0]-x)*step//12, y + (end[1]-y)*step//12)
+                        time.sleep(0.008)
+            finally:
+                xtest.fake_input(self.x, X.ButtonRelease, button)
+                self.x.sync()
+
+    def resize(self, win, width, height):
+        window = self.xwindow(win.get_name())
+        window.configure(width=width, height=height)
+        self.x.sync()
+        while True:
+            self.live()
+            geometry = window.get_geometry()
+            if (geometry.width, geometry.height) == (width, height):
+                return
+            time.sleep(0.015)
+
     def key(self, node, win, name):
         symbol = KEYS[name]
         if self.x:
@@ -279,7 +377,15 @@ class Desktop:
         require(enabled or kind == "observe", "desktop target disabled")
         frame = dict(action=index, role=target["role"], name=node.get_name() or "",
                      id=target.get("id"), enabled=enabled, value=None, read_only=None)
-        if kind == "key":
+        if kind == "pointer":
+            self.pointer(win, action)
+        elif kind == "resize":
+            self.resize(win, action["width"], action["height"])
+        elif kind == "wait":
+            time.sleep(action["ms"]/1000)
+        elif kind == "chord":
+            self.chord(node, win, action["key"])
+        elif kind == "key":
             self.key(node, win, action["key"])
         elif kind == "type":
             self.focused(node, win)

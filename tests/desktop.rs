@@ -431,6 +431,27 @@ target = {{ role = "button", name = "{button}" }}"#
         );
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg_attr(target_os = "linux", ignore = "requires an X11 session with AT-SPI")]
+    #[test]
+    fn client_pointer_loads_the_document() {
+        let _session = SESSION.lock().unwrap_or_else(|p| p.into_inner());
+        let d = fixture();
+        let root = d.path();
+        build(root);
+        fs::copy("examples/desktop/checks/pointer.toml", root.join(DOCUMENT)).unwrap();
+        cli(
+            root,
+            &["record", "--profile", APP.original, "--id", "click"],
+            0,
+        );
+        cli(
+            root,
+            &["replay", "--baseline", "click", "--build", APP.candidate],
+            0,
+        );
+    }
+
     #[test]
     #[cfg_attr(
         target_os = "linux",
