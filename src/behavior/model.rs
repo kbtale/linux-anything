@@ -239,6 +239,8 @@ pub struct Case {
     pub observers: Vec<String>,
     #[serde(default)]
     pub files: Map,
+    #[serde(default, skip_serializing_if = "Map::is_empty")]
+    pub binary_files: Map,
     pub steps: Vec<Step>,
 }
 fn fresh() -> String {
@@ -327,6 +329,14 @@ impl Case {
         );
         for path in self.files.keys() {
             safe_path(path)?
+        }
+        for (path, encoded) in &self.binary_files {
+            safe_path(path)?;
+            ensure!(
+                !self.files.contains_key(path),
+                "duplicate fixture path {path}"
+            );
+            decode(encoded).with_context(|| format!("invalid binary fixture {path}"))?;
         }
         super::service::check(self)?;
         super::desktop::check(self)?;

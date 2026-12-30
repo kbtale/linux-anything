@@ -387,6 +387,11 @@ fn execute_case(
         fs::create_dir_all(p.parent().unwrap())?;
         fs::File::create_new(p)?.write_all(content.as_bytes())?;
     }
+    for (name, encoded) in &case.binary_files {
+        let p = work.join(name);
+        fs::create_dir_all(p.parent().unwrap())?;
+        fs::File::create_new(p)?.write_all(&decode(encoded)?)?;
+    }
     let mut store = case
         .observes("preferences")
         .then(|| Store::new(profile, &home))
