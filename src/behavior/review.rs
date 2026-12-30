@@ -7,6 +7,11 @@ use std::{fs, path::Path, process::ExitCode};
 
 #[derive(Subcommand)]
 pub enum Action {
+    #[command(about = "Generate a reviewable parity.json from original sources")]
+    Parity {
+        #[arg(long)]
+        init: std::path::PathBuf,
+    },
     #[command(about = "Inventory application commands, resources and interactions from source")]
     Surface {
         #[arg(default_value = ".")]
@@ -33,6 +38,10 @@ pub enum Action {
     },
     #[command(about = "Show planned capabilities, scenario coverage and stale proofs")]
     Coverage {
+        #[arg(long, conflicts_with = "unverified")]
+        run: Option<String>,
+        #[arg(long, conflicts_with = "unverified")]
+        surface: bool,
         #[arg(long)]
         unverified: bool,
     },
@@ -303,9 +312,20 @@ impl Action {
                     json!({"status":"initialized","tool":tool,"profiles":config["profiles"]}),
                 )
             }
+            Self::Parity { init } => (0, super::parity::init(init)?),
             Self::Surface { path, out } => (0, super::surface::run(path, out.as_deref())?),
             Self::Inspect { run, case, step } => (0, inspect(run, case.as_deref(), *step)?),
-            Self::Coverage { unverified } => (0, coverage(*unverified)?),
+            Self::Coverage {
+                unverified,
+                run,
+                surface,
+            } => {
+                if *surface || run.is_some() {
+                    (0, super::parity::coverage(run.as_deref())?)
+                } else {
+                    (0, coverage(*unverified)?)
+                }
+            }
             Self::Probe {
                 observer,
                 profile,
@@ -346,6 +366,14 @@ impl Action {
             }
         } else if let Self::Report { format, .. } = self {
             render(&result, *format)
+        } else if let Some(items) = result["features"].as_array() {
+            println!("{} features | {}", items.len(), result["counts"]);
+            for row in items {
+                println!(
+                    "{} | {} | {} | {}",
+                    row["id"], row["state"], row["feature"]["name"], row["strategy"]
+                );
+            }
         } else if matches!(self, Self::Coverage { .. }) {
             println!(
                 "{} of {} capabilities verified | {} missing contracts | {} of {} cases verified",

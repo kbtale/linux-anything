@@ -11,6 +11,7 @@ pub mod discovery;
 pub(crate) mod exercise;
 mod metrics;
 pub(crate) mod model;
+pub(crate) mod parity;
 mod peers;
 pub mod release;
 pub mod review;
@@ -209,6 +210,7 @@ fn capture(
         desktop::available(c)?;
     }
     let p = Profile::load(profile)?;
+    let parity = parity::stamp(baseline.is_some())?;
     let identity = p.identity(&cases)?;
     for c in &cases {
         audio::preflight(&p, c)?;
@@ -268,7 +270,12 @@ fn capture(
         identity == p.identity(&cases)?,
         "build changed during execution"
     );
+    ensure!(
+        parity == parity::stamp(baseline.is_some())?,
+        "parity inputs changed during capture"
+    );
     Ok(Evidence {
+        parity,
         desktop_contract: desktop_contract()?,
         task_inputs: Map::new(),
         schema_version: 1,
@@ -292,6 +299,7 @@ fn approved(baseline: &Evidence, scope: Option<&str>) -> Result<Vec<Case>> {
         baseline.baseline.is_none(),
         "expected an original recording"
     );
+    parity::approved(baseline)?;
     if let Some(expected) = &baseline.desktop_contract {
         ensure!(
             desktop_contract()?.as_ref() == Some(expected),
@@ -324,6 +332,7 @@ pub(crate) fn verdict(e: &Evidence, base: &Evidence) -> Result<(u8, Value)> {
         base.desktop_contract.is_none() || base.desktop_contract == e.desktop_contract,
         "desktop contract changed"
     );
+    parity::linked(e, base)?;
     let mut differences = vec![];
     let mut failed = 0;
     for c in &e.cases {
@@ -359,6 +368,7 @@ pub(crate) fn verdict(e: &Evidence, base: &Evidence) -> Result<(u8, Value)> {
 }
 
 fn current(e: &Evidence, base: &Evidence) -> Result<()> {
+    parity::check(e)?;
     let scope = &e.scope;
     ensure!(
         approved(base, scope.as_deref())? == e.cases,

@@ -282,6 +282,7 @@ fn validate_proof(run: &str) -> Result<Evidence> {
             .all(|o| o.fallbacks.is_empty()),
         "compatibility fallback in proof"
     );
+    crate::behavior::parity::enforce(&e)?;
     fidelity::enforce(&e)?;
     Ok(e)
 }
@@ -771,6 +772,7 @@ fn enforce_coreclr_proof(task: &Task) -> Result<()> {
 }
 
 pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
+    crate::behavior::parity::enforce(e)?;
     fidelity::enforce(e)?;
     if e.scope.is_none() || StateFile::enabled()? {
         enforce_no_production_stubs(Path::new("."))?;

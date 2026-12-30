@@ -408,3 +408,74 @@ expect_exit=0
     );
     run(p, &["gate"], 0);
 }
+
+#[test]
+fn pinned_surface_needs_reviewed_implementation_and_replay() {
+    let a = project();
+    let p = a.path();
+    fs::write(
+        p.join("Preferences.settings"),
+        r#"<Settings><Setting Name="Theme" Type="string"/></Settings>"#,
+    )
+    .unwrap();
+    run(p, &["parity", "--init", "."], 0);
+    let contract = p.join("parity.json");
+    let mut rows: Value = serde_json::from_slice(&fs::read(&contract).unwrap()).unwrap();
+    let key = rows.as_object().unwrap().keys().next().unwrap().clone();
+    rows[&key]["cases"] = serde_json::json!(["settings.dark"]);
+    fs::write(&contract, rows.to_string()).unwrap();
+    assert_eq!(
+        run(p, &["coverage", "--surface"], 0)["counts"]["discovered"],
+        1
+    );
+    run(p, &["record", "--profile", "original", "--id", "source"], 0);
+    let mapping = p.join("parity-map.json");
+    let write =
+        |m: Value| fs::write(&mapping, serde_json::json!({(key.clone()):m}).to_string()).unwrap();
+    write(serde_json::json!({"path":"gone.py"}));
+    assert_eq!(
+        run(p, &["coverage", "--surface"], 0)["counts"]["missing"],
+        1
+    );
+    write(serde_json::json!({"blocked":"unavailable device"}));
+    assert_eq!(
+        run(p, &["coverage", "--surface"], 0)["counts"]["blocked"],
+        1
+    );
+    write(serde_json::json!({"path":"settings.py","strategy":"adapted"}));
+    assert_eq!(
+        run(p, &["coverage", "--surface"], 0)["counts"]["implemented"],
+        1
+    );
+    let replay = |name: &str, profile: &str, code| {
+        run(
+            p,
+            &[
+                "replay",
+                "--baseline",
+                "source",
+                "--id",
+                name,
+                "--build",
+                profile,
+            ],
+            code,
+        )
+    };
+    let state =
+        |name: &str| run(p, &["coverage", "--run", name], 0)["features"][0]["state"].clone();
+    replay("unreviewed", "linux", 0);
+    assert_eq!(state("unreviewed"), "exercised");
+    run(p, &["gate"], 3);
+    write(serde_json::json!({"path":"settings.py","strategy":"reimplemented"}));
+    replay("bad", "broken", 1);
+    assert_eq!(state("bad"), "divergent");
+    replay("reviewed", "linux", 0);
+    assert_eq!(state("reviewed"), "verified");
+    run(p, &["gate"], 0);
+    fs::write(&mapping, "{}").unwrap();
+    run(p, &["gate"], 3);
+    fs::remove_file(&contract).unwrap();
+    fs::remove_file(&mapping).unwrap();
+    replay("removed", "linux", 3);
+}

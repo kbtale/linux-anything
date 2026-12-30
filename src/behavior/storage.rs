@@ -156,6 +156,7 @@ target={role="window",name="Notes"}
         let mut bundle = Bundle {
             sha256: String::new(),
             evidence: Evidence {
+                parity: None,
                 desktop_contract: None,
                 task_inputs: Map::new(),
                 schema_version: 1,
@@ -239,6 +240,7 @@ run=["settings","get"]
             }),
         };
         let evidence = Evidence {
+            parity: None,
             desktop_contract: None,
             task_inputs: Map::new(),
             schema_version: 1,
