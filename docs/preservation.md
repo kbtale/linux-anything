@@ -72,3 +72,9 @@ This creates a new scenario from the approved local case. It replaces the catalo
 Pointer kinds include `hover`, `click`, `double`, `right`, `drag` with destination x and y, `hold` with 1 to 2000 ms, and `wheel` with signed ticks up to 16. Use window names to resolve modal dialogs. Unsupported actions fail preflight on Wayland and macOS. Timed waits work on all desktop backends.
 
 Use an isolated desktop. Windows pointer messages target the owned control at the given client location. Applications that require hardware or raw input may ignore them. Keyboard chords require foreground focus. X11 uses XTEST and checks the active window owner. Clipboard chords interact with the session clipboard. Use the [clipboard fixture](../examples/desktop/checks/clipboard.toml) only in a disposable session. The [X11 test](../tests/linux-desktop/gestures.sh) runs it alongside catalog and pointer scenarios. A gesture alone does not prove its effect. Assert an accessible value, file or image afterwards.
+
+## Isolate an interaction failure
+
+Run `linux-anything minimize different --out reduced.toml --budget 96` with both original and candidate profiles locally runnable. The reducer first reproduces the recorded behavior, then tries removing groups of actions, steps and fixtures. A desktop reduction must reproduce the same action, property, exit codes and exact before/after frames even if the action number changes. Surviving trials are run again for stability. An intermittent or unavailable original cannot be minimized this way.
+
+The result reports before and after action counts and the new field index. The budget bounds the search and does not guarantee a globally shortest sequence. Review the new scenario before adding it as a regression test. The original evidence and failed gate are preserved.
