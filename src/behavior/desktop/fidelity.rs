@@ -112,7 +112,7 @@ pub(crate) fn assess(e: &Evidence) -> Result<Option<Coverage>> {
                                 continue;
                             }
                             let pixels = r.rgb(frame.rgb.as_deref().context("missing pixels")?)?;
-                            if pixels.chunks_exact(3).any(|p| p != &pixels[..3]) {
+                            if pixels.as_chunks::<3>().0.iter().any(|p| p != &pixels[..3]) {
                                 out.visual_checks += 1;
                                 out.windows.insert(frame.name.clone());
                             }
