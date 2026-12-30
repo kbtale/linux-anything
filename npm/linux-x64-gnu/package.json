@@ -1,6 +1,6 @@
 {
   "name": "@linux-anything/linux-x64-gnu",
-  "version": "0.19.3",
+  "version": "0.19.4",
   "description": "Prebuilt linux-anything binary for Linux x64 (glibc)",
   "license": "GPL-3.0-only",
   "repository": {

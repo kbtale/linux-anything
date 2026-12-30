@@ -1,6 +1,6 @@
 {
   "name": "@linux-anything/win32-x64-msvc",
-  "version": "0.19.3",
+  "version": "0.19.4",
   "description": "Prebuilt linux-anything binary for Windows x64 (MSVC)",
   "license": "GPL-3.0-only",
   "repository": {

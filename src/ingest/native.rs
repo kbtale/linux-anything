@@ -1728,7 +1728,7 @@ pub fn parse_msi_reader<R: Read + Seek>(
 
 pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
     let mut cur = Cursor::new(data);
-    Ok(parse_msi_reader(&mut cur, 4096, 64 * 1024 * 1024, false)?.info)
+    Ok(parse_msi_reader(&mut cur, super::DEFAULT_MAX_FILES, super::DEFAULT_MAX_BYTES, false)?.info)
 }
 
 #[derive(Debug, Clone, Serialize)]

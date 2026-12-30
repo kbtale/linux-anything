@@ -25,8 +25,8 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const DEFAULT_MAX_FILES: usize = 1024;
-const DEFAULT_MAX_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const DEFAULT_MAX_FILES: usize = 16_384;
+pub(crate) const DEFAULT_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 const CFBF_MAGIC: [u8; 8] = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
 const MAX_STANDALONE_SCRIPT: u64 = 4 * 1024 * 1024;
 
