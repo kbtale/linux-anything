@@ -6,7 +6,7 @@ mod multimedia;
 mod video;
 pub use audio::devices as audio_devices;
 mod compare;
-mod desktop;
+pub(crate) mod desktop;
 pub mod discovery;
 pub(crate) mod exercise;
 mod metrics;
@@ -268,6 +268,7 @@ fn capture(
         "build changed during execution"
     );
     Ok(Evidence {
+        desktop_contract: desktop_contract()?,
         task_inputs: Map::new(),
         schema_version: 1,
         runner: VERSION.into(),
@@ -290,6 +291,12 @@ fn approved(baseline: &Evidence, scope: Option<&str>) -> Result<Vec<Case>> {
         baseline.baseline.is_none(),
         "expected an original recording"
     );
+    if let Some(expected) = &baseline.desktop_contract {
+        ensure!(
+            desktop_contract()?.as_ref() == Some(expected),
+            "desktop contract differs from the recording"
+        );
+    }
     let local = cases(scope)?;
     let recorded: Vec<_> = baseline.cases.iter().filter(|c| c.matches(scope)).collect();
     ensure!(
@@ -311,6 +318,10 @@ pub(crate) fn verdict(e: &Evidence, base: &Evidence) -> Result<(u8, Value)> {
             .filter(|c| c.matches(e.scope.as_deref()))
             .eq(e.cases.iter()),
         "missing or changed scenario"
+    );
+    ensure!(
+        base.desktop_contract.is_none() || base.desktop_contract == e.desktop_contract,
+        "desktop contract changed"
     );
     let mut differences = vec![];
     let mut failed = 0;
@@ -337,9 +348,10 @@ pub(crate) fn verdict(e: &Evidence, base: &Evidence) -> Result<(u8, Value)> {
         .collect();
     let fallback_ledger = crate::planner::subsystem::extract_fallbacks(e);
     let status = if failed == 0 { "matched" } else { "failed" };
+    let fidelity = desktop::fidelity::assess(e)?;
     Ok((
         u8::from(failed != 0),
-        json!({"status":status,"run":e.id,"baseline":base.id,"scope":e.scope,
+        json!({"status":status,"run":e.id,"baseline":base.id,"scope":e.scope,"desktop_coverage":fidelity,
         "source_os":base.os,"candidate_os":e.os,"source_arch":base.arch,"candidate_arch":e.arch,"source_binary_arch":base.binary_arch,"candidate_binary_arch":e.binary_arch,"video":video::summary(e),"media":audio::summary(e),"graphics":graphics::summary(e),"multimedia":multimedia::comparison(e,Some(base)),"enterprise":enterprise::summary(e),"hardware":hw_obs::summary(e),"resources":metrics::summary(base,Some(e)),"cases":e.cases.len(),"matched":e.cases.len()-failed,
         "failed":failed,"differences":differences,"fallback_count":fallbacks.len(),"fallbacks":fallbacks,"fallback_ledger":fallback_ledger}),
     ))
@@ -558,6 +570,14 @@ impl Action {
                 string("id")
             };
             println!("{} {} | {} cases", string("status"), name, value["cases"]);
+            if let Some(missing) = value["desktop_coverage"]["missing"].as_array() {
+                for item in missing {
+                    println!(
+                        "  desktop coverage missing | {}",
+                        item.as_str().unwrap_or_default()
+                    );
+                }
+            }
             for observer in ["graphics", "multimedia", "enterprise", "hardware"] {
                 if let Some(rows) = value[observer].as_array() {
                     for row in rows {

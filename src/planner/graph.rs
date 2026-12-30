@@ -1,4 +1,5 @@
 use super::subsystem::{self, ChangeRecord, CompatSpec, FallbackRecord};
+use crate::behavior::desktop::fidelity;
 use crate::{
     Options, State, analyze,
     behavior::{model::*, storage},
@@ -281,7 +282,16 @@ fn validate_proof(run: &str) -> Result<Evidence> {
             .all(|o| o.fallbacks.is_empty()),
         "compatibility fallback in proof"
     );
+    fidelity::enforce(&e)?;
     Ok(e)
+}
+
+fn requires_desktop(task: &Task) -> bool {
+    fidelity::desktop_task(&task.id)
+        || task
+            .rules
+            .keys()
+            .any(|r| matches!(r.as_str(), "win.window" | "mac.window"))
 }
 
 pub fn build(state: &StateFile) -> Result<Plan> {
@@ -299,6 +309,12 @@ pub fn build(state: &StateFile) -> Result<Plan> {
     };
     for c in &cases {
         specs.entry(c.capability.clone()).or_default();
+    }
+    if Path::new("linux-anything.toml").try_exists()?
+        && desktop_contract()?.is_some()
+        && !cases.iter().any(|c| c.required && c.observes("desktop"))
+    {
+        specs.entry("desktop".into()).or_default();
     }
     for name in state
         .proofs
@@ -469,6 +485,15 @@ pub fn build(state: &StateFile) -> Result<Plan> {
             let proof = checked.entry(run).or_insert_with(|| validate_proof(run));
             let result = (|| -> Result<()> {
                 let e = proof.as_ref().map_err(|err| anyhow::anyhow!("{err:#}"))?;
+                if requires_desktop(t) {
+                    ensure!(
+                        e.cases
+                            .iter()
+                            .any(|c| c.capability == t.id && c.observes("desktop") && c.required),
+                        "missing desktop evidence for {}",
+                        t.id
+                    );
+                }
                 ensure!(
                     e.task_inputs.get(name) == Some(&t.fingerprint),
                     "contract, decision, inputs or prerequisites changed"
@@ -746,6 +771,7 @@ fn enforce_coreclr_proof(task: &Task) -> Result<()> {
 }
 
 pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
+    fidelity::enforce(e)?;
     if e.scope.is_none() || StateFile::enabled()? {
         enforce_no_production_stubs(Path::new("."))?;
     }
@@ -754,6 +780,15 @@ pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
             e.task_inputs.is_empty(),
             "migration configuration removed since replay"
         );
+        if e.scope.is_none() && !e.cases.iter().any(|c| c.required && c.observes("desktop")) {
+            let report = analyze(Path::new("."), &Options::default())?;
+            ensure!(
+                !report.findings.iter().any(|f| f.site.state == State::Active
+                    && f.confidence != "low"
+                    && matches!(f.rule, "win.window" | "mac.window")),
+                "desktop window source detected without desktop evidence"
+            );
+        }
         return Ok(());
     }
     let mut state = StateFile::load()?;
@@ -772,6 +807,15 @@ pub fn check_gate(e: &Evidence, commit: bool) -> Result<()> {
     for task in &plan.tasks {
         if e.scope.is_some() && !e.cases.iter().any(|c| c.capability == task.id) {
             continue;
+        }
+        if requires_desktop(task) {
+            ensure!(
+                e.cases
+                    .iter()
+                    .any(|c| c.capability == task.id && c.observes("desktop") && c.required),
+                "missing desktop evidence for {}",
+                task.id
+            );
         }
         if let Ok(Some(domain)) = subsystem::resolve_domain(&task.id, None, &task.rules)
             && matches!(
