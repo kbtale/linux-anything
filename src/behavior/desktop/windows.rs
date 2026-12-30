@@ -258,7 +258,11 @@ impl Driver {
                         let rgb = capture(hwnd, region)?;
                         let stable = previous.as_ref() == Some(&rgb);
                         let pixels = region.rgb(&rgb)?;
-                        let uniform = pixels.chunks_exact(3).all(|pixel| pixel == &pixels[..3]);
+                        let uniform = pixels
+                            .as_chunks::<3>()
+                            .0
+                            .iter()
+                            .all(|pixel| pixel == &pixels[..3]);
                         if (stable && !uniform)
                             || Instant::now() + Duration::from_millis(125) >= deadline
                         {
