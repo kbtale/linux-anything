@@ -4,6 +4,7 @@ struct Search<'a> {
     source: &'a Profile,
     candidate: &'a Profile,
     field: String,
+    witness: Option<String>,
     exits: (i32, i32),
     attempts: usize,
     budget: usize,
@@ -14,15 +15,60 @@ fn execute(p: &Profile, c: &Case) -> Result<Vec<Observation>> {
     runner::execute(p, c, &mut limit)
 }
 
+fn witness(
+    c: &Case,
+    d: &compare::Difference,
+    a: &[Observation],
+    b: &[Observation],
+) -> Result<Option<String>> {
+    let Some(path) = d.field.strip_prefix("desktop/") else {
+        return Ok(None);
+    };
+    let (number, property) = path.split_once('/').context("invalid desktop difference")?;
+    let i = number
+        .parse::<usize>()?
+        .checked_sub(1)
+        .context("invalid action index")?;
+    let step = d.step - 1;
+    let normalized = |o: &Observation| -> Result<Value> {
+        let mut frame = serde_json::to_value(o.desktop.get(i).context("missing action")?)?;
+        frame["action"] = Value::Null;
+        Ok(frame)
+    };
+    let action = c.steps[step].actions.get(i).context("missing action")?;
+    Ok(Some(hash(&(
+        property,
+        action,
+        normalized(&a[step])?,
+        normalized(&b[step])?,
+    ))?))
+}
+
 impl Search<'_> {
+    fn matches(
+        &self,
+        c: &Case,
+        d: &compare::Difference,
+        a: &[Observation],
+        b: &[Observation],
+    ) -> bool {
+        if (a[d.step - 1].exit, b[d.step - 1].exit) != self.exits {
+            return false;
+        }
+        match &self.witness {
+            None => d.field == self.field,
+            Some(expected) => witness(c, d, a, b).is_ok_and(|w| w.as_ref() == Some(expected)),
+        }
+    }
+
     fn reproduces(&self, c: &Case) -> Result<bool> {
         c.check()?;
         let a = execute(self.source, c)?;
         compare::assertions(c, &a)?;
         let b = execute(self.candidate, c)?;
-        let same = compare::diff(c, &a, &b)?.iter().any(|d| {
-            d.field == self.field && (a[d.step - 1].exit, b[d.step - 1].exit) == self.exits
-        });
+        let same = compare::diff(c, &a, &b)?
+            .iter()
+            .any(|d| self.matches(c, d, &a, &b));
         if !same {
             return Ok(false);
         }
@@ -90,13 +136,14 @@ pub fn run(
         if let Some(diff) = compare::diff(c, a, b)?.into_iter().next() {
             selected = Some((
                 c,
+                witness(c, &diff, a, b)?,
                 diff.field,
                 (a[diff.step - 1].exit, b[diff.step - 1].exit),
             ));
             break;
         }
     }
-    let (c, field, exits) = selected.context("no failing case in scope")?;
+    let (c, witness, field, exits) = selected.context("no failing case in scope")?;
     for (p, expected) in [(&source, &base), (&candidate, &e)] {
         let observed = execute(p, c)?;
         ensure!(
@@ -108,6 +155,7 @@ pub fn run(
         source: &source,
         candidate: &candidate,
         field,
+        witness,
         exits,
         attempts: 0,
         budget,
@@ -121,8 +169,28 @@ pub fn run(
             .chain(c.files.values().map(String::len))
             .sum::<usize>()
     };
+    let count = |c: &Case| c.steps.iter().map(|s| s.actions.len()).sum::<usize>();
+    let size = |c: &Case| {
+        (
+            c.steps.len(),
+            len(c),
+            c.files.len(),
+            c.binary_files.len(),
+            count(c),
+        )
+    };
     loop {
-        let before = (reduced.steps.len(), len(&reduced), reduced.files.len());
+        let before = size(&reduced);
+        for i in 0..reduced.steps.len() {
+            let actions = reduced.steps[i].actions.clone();
+            search.shrink(&mut reduced, actions, |c, v| {
+                c.steps[i].actions = v.to_vec()
+            });
+        }
+        let fixtures: Vec<_> = reduced.binary_files.keys().cloned().collect();
+        search.shrink(&mut reduced, fixtures, |c, v| {
+            c.binary_files.retain(|k, _| v.contains(k))
+        });
         let steps = reduced.steps.clone();
         search.shrink(&mut reduced, steps, |c, v| c.steps = v.to_vec());
         let files: Vec<_> = reduced.files.keys().cloned().collect();
@@ -141,9 +209,7 @@ pub fn run(
                 c.steps[i].stdin = v.iter().collect()
             });
         }
-        if search.attempts >= budget
-            || before == (reduced.steps.len(), len(&reduced), reduced.files.len())
-        {
+        if search.attempts >= budget || before == size(&reduced) {
             break;
         }
     }
@@ -153,15 +219,14 @@ pub fn run(
             && e.identity == candidate.identity(&e.cases)?,
         "failure or build changed during reduction"
     );
-    let result = compare::diff(
-        &reduced,
-        &execute(&source, &reduced)?,
-        &execute(&candidate, &reduced)?,
-    )?;
-    ensure!(
-        result.iter().any(|d| d.field == search.field),
-        "failure disappeared"
-    );
+    let left = execute(&source, &reduced)?;
+    let right = execute(&candidate, &reduced)?;
+    let result = compare::diff(&reduced, &left, &right)?;
+    let reduced_field = &result
+        .iter()
+        .find(|d| search.matches(&reduced, d, &left, &right))
+        .context("failure disappeared")?
+        .field;
     if let Some(path) = out {
         let text = toml::to_string_pretty(&reduced)?;
         ensure!(
@@ -173,6 +238,6 @@ pub fn run(
     Ok((
         0,
         json!({"status":"reproduced","run":run,"case":c.id,"field":search.field,"attempts":search.attempts,"budget_exhausted":search.attempts>=budget,
-        "before":{"steps":c.steps.len(),"input_bytes":len(c)},"after":{"steps":reduced.steps.len(),"input_bytes":len(&reduced)},"scenario":reduced,"differences":result,"out":out}),
+        "reduced_field":reduced_field,"before":{"actions":count(c),"steps":c.steps.len(),"input_bytes":len(c)},"after":{"actions":count(&reduced),"steps":reduced.steps.len(),"input_bytes":len(&reduced)},"scenario":reduced,"differences":result,"out":out}),
     ))
 }
