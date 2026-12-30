@@ -8,7 +8,13 @@ fn pixels(a: &[u8], b: &[u8], width: usize, tolerance: u8) -> (Value, Vec<u8>) {
     let (mut changed, mut beyond, mut peak) = (0, 0, 0);
     let mut bins: [BTreeMap<u8, usize>; 3] = Default::default();
     let mut heat = Vec::with_capacity(a.len());
-    for (i, (p, q)) in a.chunks_exact(3).zip(b.chunks_exact(3)).enumerate() {
+    for (i, (p, q)) in a
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<3>().0.iter())
+        .enumerate()
+    {
         let mut delta = 0;
         for channel in 0..3 {
             let d = p[channel].abs_diff(q[channel]);
