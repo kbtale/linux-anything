@@ -383,6 +383,7 @@ const EXTRA_COMMAND_GROUPS: &[(&str, &[&str])] = &[
             "deps",
             "hardware",
             "parity",
+            "visual",
             "surface",
             "discover",
             "audio-devices",

@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>linux-anything · Replay evidence</title>
+<style>
+body{max-width:1040px;margin:3rem auto;padding:0 5%;font:16px/1.5 system-ui;color:#113550;background:#fbfbf4}
+h1{font:3rem Georgia,serif;letter-spacing:-.04em}h2{font-size:1.12rem}
+article,details{border-top:1px solid #b2bfa9;padding:1rem 0}
+canvas{display:block;max-width:100%;image-rendering:pixelated;margin:.6rem 0;background:#102e4c}
+input{width:min(32rem,90%);accent-color:#285e53}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+strong{background:#e2f551;padding:.25rem .5rem}label{display:block}summary{cursor:pointer}
+</style>
+<main><strong>linux-anything</strong></main>
+<script id="evidence" type="application/json">DATA_JSON</script>
+<script>
+const data=JSON.parse(document.getElementById("evidence").textContent)
+const main=document.querySelector("main")
+function add(parent,tag,text){
+ const el=document.createElement(tag)
+ if(text!==undefined)el.textContent=text
+ parent.append(el)
+ return el
+}
+function details(parent,title,value){
+ const panel=add(parent,"details")
+ add(panel,"summary",title)
+ add(panel,"pre",JSON.stringify(value,null,2))
+}
+const visual=data.visual||data
+add(main,"h1",(data.run||data.candidate.id)+" · "+(data.status||data.comparison))
+if(data.reason)add(main,"p",data.reason)
+if(data.cases){
+ for(const c of data.cases){
+  const item=add(main,"article")
+  add(item,"h2",c.id+" · "+(c.changes.length?"divergent":"matched"))
+  add(item,"p",c.observers.join(", ")+" · "+c.steps+" steps")
+  if(c.changes.length)details(item,"Differences",c.changes)
+ }
+ if(data.preservation)details(main,"Implementation and feature coverage",data.preservation)
+ add(main,"pre",data.reproduce.join("\n"))
+ const {visual, ...summary}=data
+ details(main,"Evidence and provenance",summary)
+}
+details(main,"Rendering environments",{original:visual.source_environment,candidate:visual.candidate_environment})
+for(const {images,...row} of visual.regions){
+ const item=add(main,"article")
+ const {width:w,height:h,x,y}=row.region
+ add(item,"h2",row.case+" · "+row.target+" · step "+row.step+" / action "+row.action)
+ add(item,"p",row.changed+" of "+w*h+" pixels changed · peak "+row.peak+" · "+row.pattern+" · "+(row.passed?"within limits":"failed"))
+ if(row.bounds)add(item,"p","Changed area at "+(x+row.bounds.x)+", "+(y+row.bounds.y)+" · "+row.bounds.width+" × "+row.bounds.height)
+ const canvas=add(item,"canvas")
+ canvas.width=w
+ canvas.height=h
+ canvas.setAttribute("aria-label","Original and candidate pixel comparison")
+ const ctx=canvas.getContext("2d")
+ const frames=images.map(raw=>{
+  const rgb=atob(raw)
+  const frame=ctx.createImageData(w,h)
+  for(let i=0,j=0;i<rgb.length;i+=3,j+=4){
+   for(let k=0;k<3;k++)frame.data[j+k]=rgb.charCodeAt(i+k)
+   frame.data[j+3]=255
+  }
+  return frame
+ })
+ const slider=add(add(item,"label","Original on the left · candidate on the right "),"input")
+ slider.type="range"
+ slider.max=w
+ slider.value=Math.round(w/2)
+ const heat=add(add(item,"label","Show differences "),"input")
+ heat.type="checkbox"
+ function paint(){
+  ctx.putImageData(frames[heat.checked?2:1],0,0)
+  if(!heat.checked&&+slider.value)ctx.putImageData(frames[0],0,0,0,0,+slider.value,h)
+ }
+ slider.oninput=heat.onchange=paint
+ paint()
+ details(item,"Region and RGB distributions",row)
+}
+</script></html>

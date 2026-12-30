@@ -6,7 +6,20 @@ use serde_json::{Value, json};
 use std::{fs, path::Path, process::ExitCode};
 
 #[derive(Subcommand)]
+pub enum Visual {
+    #[command(about = "Locate rendering differences and optionally save an offline comparison")]
+    Diff {
+        #[arg(long)]
+        run: Option<String>,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
 pub enum Action {
+    #[command(subcommand, about = "Inspect recorded RGB evidence")]
+    Visual(Visual),
     #[command(about = "Generate a reviewable parity.json from original sources")]
     Parity {
         #[arg(long)]
@@ -311,6 +324,9 @@ impl Action {
                     0,
                     json!({"status":"initialized","tool":tool,"profiles":config["profiles"]}),
                 )
+            }
+            Self::Visual(Visual::Diff { run, out }) => {
+                super::diagnostics::run(run.as_deref(), out.as_deref())?
             }
             Self::Parity { init } => (0, super::parity::init(init)?),
             Self::Surface { path, out } => (0, super::surface::run(path, out.as_deref())?),

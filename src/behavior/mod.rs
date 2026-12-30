@@ -6,6 +6,7 @@ mod multimedia;
 mod video;
 pub use audio::devices as audio_devices;
 mod compare;
+mod diagnostics;
 pub(crate) mod desktop;
 pub mod discovery;
 pub(crate) mod exercise;

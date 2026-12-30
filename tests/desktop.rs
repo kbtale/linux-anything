@@ -471,6 +471,14 @@ target = {{ role = "button", name = "{button}" }}"#
             1,
         );
         assert_eq!(bad["differences"][0]["field"], "desktop/1/visual");
+        let visual = cli(root, &["visual", "diff", "--out", "compare.html"], 1);
+        assert!(visual["source_environment"]["backend"].is_string());
+        assert!(visual["regions"][0]["changed"].as_u64().unwrap() > 0);
+        assert_eq!(visual["regions"][0]["passed"], false);
+        assert!(visual["regions"][0]["images"].is_null());
+        let html = fs::read_to_string(root.join("compare.html")).unwrap();
+        assert!(html.contains("createImageData") && html.contains("\"images\":["));
+        cli(root, &["gate"], 1);
     }
 
     #[test]
