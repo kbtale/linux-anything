@@ -14,6 +14,7 @@ pub(crate) mod model;
 pub(crate) mod parity;
 mod peers;
 pub mod release;
+mod rendering;
 pub mod review;
 mod runner;
 mod scaffold;
@@ -275,6 +276,10 @@ fn capture(
         "parity inputs changed during capture"
     );
     Ok(Evidence {
+        rendering: cases
+            .iter()
+            .any(|c| c.observes("desktop"))
+            .then(rendering::capture),
         parity,
         desktop_contract: desktop_contract()?,
         task_inputs: Map::new(),
@@ -478,7 +483,7 @@ impl Action {
                 let mut msg =
                     original_summary(&e, if out.is_some() { "exported" } else { "preview" });
                 msg["contents"] = json!(
-                    "Includes runtime effect names and source locations when requested, arguments, stdin, fixture data, raw streams, file names and hashes, preferences, service requests and replies, desktop actions, accessible labels, edit values and any requested RGB crops, audio exports, aligned live samples, endpoint identifiers, MIDI files, encoded exports, decoded video and soundtrack data, seek images, live video samples and any recorded measurements. Review locally before transfer."
+                    "Includes runtime effect names and source locations when requested, arguments, stdin, fixture data, raw streams, file names and hashes, preferences, service requests and replies, desktop actions, accessible labels, edit values and any requested RGB crops, audio exports, aligned live samples, endpoint identifiers, rendering and locale settings, MIDI files, encoded exports, decoded video and soundtrack data, seek images, live video samples and any recorded measurements. Review locally before transfer."
                 );
                 if let Some(path) = out {
                     msg["path"] = json!(path);
