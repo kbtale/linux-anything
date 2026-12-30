@@ -79,6 +79,8 @@ The digits show the text column of the hex dump. The exit codes belong to `linux
 
 [Reproduce the test and inspect the full difference](examples/yori/README.md). This result covers HexDump only, one command in the Yori suite.
 
+[ScreenToGif for Linux](https://github.com/kbtale/screentogif-linux) tests a desktop workflow. All ten GIF encoder cases matched. The full editor gate failed on 685 timeline pixels. The [preservation guide](docs/preservation.md) shows how to inventory the interface, record interactions and investigate a difference.
+
 ## How it works
 
 ![On Windows, assess, record and export a baseline. Transfer it to Linux, import it, port and build the application, then replay, diff and gate. Fix mismatches and repeat until the tested scenarios pass.](assets/workflow.svg)
@@ -149,7 +151,7 @@ These checks identify dependencies in source trees (`assess`) and shipped applic
 | Audio, video, graphics and multimedia | WAV samples, MIDI events, decoded frames, rendered pixels and compute buffers |
 | Enterprise and hardware | Authentication, proxies, locale behavior and virtual device faults |
 
-[Observer reference](docs/scenarios.md#observers) · [Example projects](examples)
+[Desktop preservation](docs/preservation.md) · [Observer reference](docs/scenarios.md#observers) · [Example projects](examples)
 
 </details>
 
