@@ -448,6 +448,8 @@ pub struct Observation {
 #[serde(deny_unknown_fields)]
 pub struct Evidence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) parity: Option<super::parity::Stamp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) desktop_contract: Option<super::desktop::fidelity::Contract>,
     #[serde(default, skip_serializing_if = "Map::is_empty")]
     pub task_inputs: Map,

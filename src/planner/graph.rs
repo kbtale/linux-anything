@@ -282,6 +282,7 @@ fn validate_proof(run: &str) -> Result<Evidence> {
             .all(|o| o.fallbacks.is_empty()),
         "compatibility fallback in proof"
     );
+    crate::behavior::parity::check(&e)?;
     fidelity::enforce(&e)?;
     Ok(e)
 }

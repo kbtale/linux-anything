@@ -7,6 +7,11 @@ use std::{fs, path::Path, process::ExitCode};
 
 #[derive(Subcommand)]
 pub enum Action {
+    #[command(about = "Generate a reviewable parity.json from original sources")]
+    Parity {
+        #[arg(long)]
+        init: std::path::PathBuf,
+    },
     #[command(about = "Inventory application commands, resources and interactions from source")]
     Surface {
         #[arg(default_value = ".")]
@@ -303,6 +308,7 @@ impl Action {
                     json!({"status":"initialized","tool":tool,"profiles":config["profiles"]}),
                 )
             }
+            Self::Parity { init } => (0, super::parity::init(init)?),
             Self::Surface { path, out } => (0, super::surface::run(path, out.as_deref())?),
             Self::Inspect { run, case, step } => (0, inspect(run, case.as_deref(), *step)?),
             Self::Coverage { unverified } => (0, coverage(*unverified)?),
