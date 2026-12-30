@@ -1500,7 +1500,7 @@ fn large_files_over_256_mib_ingest_without_input_limit() {
         f.flush().unwrap();
         drop(f);
 
-        let report = cli(root, &["ingest", "huge.zip"], 0);
+        let report = cli(root, &["ingest", "huge.zip", "--max-bytes", "67108864"], 0);
         assert!(
             report["findings"]
                 .as_array()
@@ -1678,4 +1678,16 @@ with zipfile.ZipFile(r / "bundle.zip", "w", zipfile.ZIP_DEFLATED) as zf:
     let verified = cli(root, &["ingest", "--verify", out.to_str().unwrap()], 0);
     assert_eq!(verified["status"], "verified");
     assert_eq!(verified["files_verified"], 3);
+}
+
+#[test]
+fn default_ingest_limits_match_large_installers() {
+    let out = Command::new(exe())
+        .args(["ingest", "--help"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let help = String::from_utf8_lossy(&out.stdout);
+    assert!(help.contains("16384"), "{help}");
+    assert!(help.contains("2147483648"), "{help}");
 }

@@ -1,6 +1,6 @@
 {
   "name": "linux-anything",
-  "version": "0.19.3",
+  "version": "0.19.4",
   "description": "Analyze OS dependencies and verify native Linux migrations against recorded Windows and macOS behavior",
   "license": "GPL-3.0-only",
   "homepage": "https://linux-anything.carlosblog.com",
@@ -29,8 +29,8 @@
     "windows"
   ],
   "optionalDependencies": {
-    "@linux-anything/linux-x64-gnu": "0.19.3",
-    "@linux-anything/linux-arm64-gnu": "0.19.3",
-    "@linux-anything/win32-x64-msvc": "0.19.3"
+    "@linux-anything/linux-x64-gnu": "0.19.4",
+    "@linux-anything/linux-arm64-gnu": "0.19.4",
+    "@linux-anything/win32-x64-msvc": "0.19.4"
   }
 }

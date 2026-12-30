@@ -78,9 +78,9 @@ fn tools(execute: bool) -> Vec<Tool> {
             description: "Inspect packaged bundles, managed assemblies and native binaries without executing them",
             argument: Some("path"),
             flags: if execute {
-                &["unpack", "verify"]
+                &["unpack", "verify", "max-files", "max-bytes"]
             } else {
-                &["verify"]
+                &["verify", "max-files", "max-bytes"]
             },
             required: &[],
         },
@@ -89,9 +89,9 @@ fn tools(execute: bool) -> Vec<Tool> {
             description: "Classify packaged .NET plugins and extract the minimal host SDK ABI surface",
             argument: Some("path"),
             flags: if execute {
-                &["sdk", "verify-host", "min-loaded", "save-proof"]
+                &["sdk", "verify-host", "min-loaded", "save-proof", "max-files", "max-bytes"]
             } else {
-                &["sdk"]
+                &["sdk", "max-files", "max-bytes"]
             },
             required: &[],
         },
@@ -106,9 +106,11 @@ fn tools(execute: bool) -> Vec<Tool> {
                     "min-loaded",
                     "save-proof",
                     "emit-host",
+                    "max-files",
+                    "max-bytes",
                 ]
             } else {
-                &["tiers"]
+                &["tiers", "max-files", "max-bytes"]
             },
             required: &[],
         },
@@ -435,7 +437,9 @@ impl Tool {
                 continue;
             }
             let owned_s;
-            let s = if key == "min-loaded" && v.is_u64() {
+            let s = if matches!(key.as_str(), "min-loaded" | "max-files" | "max-bytes")
+                && v.is_u64()
+            {
                 owned_s = v.as_u64().unwrap().to_string();
                 owned_s.as_str()
             } else {
