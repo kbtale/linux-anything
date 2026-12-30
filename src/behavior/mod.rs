@@ -18,6 +18,7 @@ mod runner;
 mod scaffold;
 mod service;
 pub(crate) mod storage;
+mod surface;
 
 use anyhow::{Context, Result, ensure};
 use clap::Subcommand;

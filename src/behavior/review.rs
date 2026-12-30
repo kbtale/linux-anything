@@ -7,6 +7,13 @@ use std::{fs, path::Path, process::ExitCode};
 
 #[derive(Subcommand)]
 pub enum Action {
+    #[command(about = "Inventory application commands, resources and interactions from source")]
+    Surface {
+        #[arg(default_value = ".")]
+        path: std::path::PathBuf,
+        #[arg(long)]
+        out: Option<std::path::PathBuf>,
+    },
     #[command(about = "Initialize a local project with the supplied executable profiles")]
     Init {
         #[arg(long)]
@@ -296,6 +303,7 @@ impl Action {
                     json!({"status":"initialized","tool":tool,"profiles":config["profiles"]}),
                 )
             }
+            Self::Surface { path, out } => (0, super::surface::run(path, out.as_deref())?),
             Self::Inspect { run, case, step } => (0, inspect(run, case.as_deref(), *step)?),
             Self::Coverage { unverified } => (0, coverage(*unverified)?),
             Self::Probe {
@@ -328,6 +336,14 @@ impl Action {
             )
         {
             println!("{result}")
+        } else if matches!(self, Self::Surface { .. }) {
+            println!("{} source files", result["files"]);
+            for (kind, count) in result["counts"].as_object().context("missing counts")? {
+                println!("  {kind:<20} {count}");
+            }
+            for w in result["warnings"].as_array().context("missing warnings")? {
+                eprintln!("warning {w}");
+            }
         } else if let Self::Report { format, .. } = self {
             render(&result, *format)
         } else if matches!(self, Self::Coverage { .. }) {
