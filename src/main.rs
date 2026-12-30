@@ -382,6 +382,7 @@ const EXTRA_COMMAND_GROUPS: &[(&str, &[&str])] = &[
             "dotnet-probe",
             "deps",
             "hardware",
+            "surface",
             "discover",
             "audio-devices",
         ],
