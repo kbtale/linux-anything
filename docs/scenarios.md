@@ -60,6 +60,32 @@ Common step fields:
 - `compare`: stdout/stderr comparison mode (e.g. `text-with-optional-final-newline`, exact bytes)
 - `files`: expected file outputs to hash and compare
 
+## Desktop fidelity
+
+A matching replay says the recorded observations agree. A desktop gate also requires evidence of the interface and its behavior. Use a required scenario with the `desktop` observer. Pin the expected coverage in `linux-anything.toml` before recording.
+
+```toml
+[desktop]
+required_cases = ["desktop.fidelity"]
+windows = ["Local Notes"]
+controls = ["Document"]
+buttons = ["Open"]
+shortcuts = ["F2"]
+```
+
+A desktop `key` action accepts `PageUp` and `PageDown` as well as `Home`, `End` and the arrow keys. Observe the selected item or the preview before and after each key to verify what changed, including wraparound at either end of a list.
+
+The [Local Notes scenario](../examples/desktop/checks/fidelity.toml) opens the same document by button and by keyboard. Each step reads the editor before and after the action. It also observes an exact rectangle of the window. Copy the scenario into the example’s `scenarios` directory to run it.
+
+- Every observed or declared window needs at least one nonuniform visual check. Use zero channel tolerance and zero allowed changed pixels. Select meaningful regions that include the original layout, icons and content.
+- Observe at least one named accessible control. Exercise both a shortcut and an accessible button. For each declared action, observe the same target and region before and after it within one step. A value, enabled state, read-only state or pixel change counts. A second input starts a new comparison.
+- Use `files` for text or `binary_files` for base64 data, for example `binary_files = { "sample.bin" = "AP+A" }` above `[[steps]]`. Paths must be distinct and relative. Each decoded binary input is limited to 1 MiB. Fixtures travel in the recording, so use non-sensitive test data.
+- Check `desktop_coverage.missing` in `diff --json` or `report --json`. A mismatch returns 1. An otherwise matching gate with insufficient evidence returns 3. Changing a pinned contract requires a new reference recording.
+
+Without a contract the desktop observer and desktop capability names still trigger minimum checks. A detected Windows or macOS window dependency can also block an unscoped gate without desktop evidence. Explicitly scope a component test to report only that component. A passing encoder test does not verify a desktop app.
+
+Coverage describes the selected windows, controls, actions and pixels. It cannot establish equivalence of unrecorded interactions. Include separate workflow checks for saved files, error paths, pointer input, other tabs and relevant display settings.
+
 ## Observers
 
 | Observer | What it verifies |
