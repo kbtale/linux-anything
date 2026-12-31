@@ -865,5 +865,13 @@ fn workflow_coverage_is_scoped_cycle_safe_and_reports_missing_edges() {
     assert_eq!(flows[0]["reachable"], json!(["Engine.dll","Runner.dll"]));
     assert_eq!(flows[0]["unresolved"]["Engine.dll"][0], "UninstalledPlugin");
     assert!(flows[1]["blockers"]["Editor.dll"].is_array());
+    let causes = result["root_causes"].as_array().unwrap();
+    assert_eq!(causes[0]["key"], "unresolved:UninstalledPlugin");
+    assert_eq!(causes[0]["workflows"].as_array().unwrap().len(), 2);
+    for (collection, indices) in [("findings", "finding_indices"), ("incompatible_dependencies", "dependency_indices")] {
+        let mut ids: Vec<_> = causes.iter().flat_map(|c|c[indices].as_array().unwrap()).map(|v|v.as_u64().unwrap()).collect();
+        ids.sort();
+        assert_eq!(ids, (0..result[collection].as_array().unwrap().len() as u64).collect::<Vec<_>>());
+    }
     cli(root.path(), &["ingest", ".", "--entry", "Wrong.dll"], 2);
 }

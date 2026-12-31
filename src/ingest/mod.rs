@@ -1,5 +1,6 @@
 pub mod archive;
 mod cache;
+mod causes;
 pub mod bundles;
 pub mod closure;
 pub mod managed;
@@ -206,6 +207,7 @@ pub struct Provenance {
 #[derive(Debug, Clone, Serialize)]
 pub struct IngestReport {
     pub workflows: Vec<workflow::Workflow>,
+    pub root_causes: Vec<causes::Cause>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cache: Option<cache::CacheStats>,
     pub schema_version: u8,
@@ -1723,7 +1725,9 @@ pub fn ingest_path(
     let dotnet_closure = closure::build_dotnet_closure(&ctx.managed_snapshots);
 
     let workflows = workflow::analyze(dotnet_closure.as_ref(), &ctx.managed_snapshots, entries)?;
+    let root_causes = causes::rank(&ctx.findings, &ctx.incompat, &workflows);
     Ok(IngestReport {
+        root_causes,
         workflows,
         cache,
         schema_version: 1,
@@ -1788,6 +1792,9 @@ impl Action {
                             cl.tier_counts,
                             cl.native_shims.len()
                         );
+                    }
+                    for cause in report.root_causes.iter().take(5) {
+                        println!("  {} affects {} workflows and {} artifacts", cause.key, cause.workflows.len(), cause.artifacts.len());
                     }
                     for flow in &report.workflows {
                         println!("  {} reaches {} assemblies, {} blocked, {} unresolved (static)", flow.entry, flow.reachable.len(), flow.blockers.len(), flow.unresolved.len());
