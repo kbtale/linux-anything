@@ -370,8 +370,11 @@ print(json.dumps({"ok": True, "loaded_types": []}))
     .unwrap();
     fs::write(
         root.join("host_ok.py"),
-        r#"import json
-print(json.dumps({"ok": True, "loaded_types": ["CoreEngine.Bridge"]}))
+        r#"import hashlib, json, pathlib, sys
+def sha(name):
+    return hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest()
+print(json.dumps({"ok": True, "outcome": "inspected", "loaded_types": ["CoreEngine.Bridge"],
+    "attestation": {"schema_version": 2, "assembly_sha256": sha(sys.argv[1]), "host_sha256": sha(__file__), "runtime": sys.version}}))
 "#,
     )
     .unwrap();
@@ -564,7 +567,21 @@ expect_stdout = "ok=1\n"
         String::from_utf8_lossy(&good_gate.stderr)
     );
 
-    // Mutate DLL bytes on disk; gate must reject stale receipt.
+    let good = fs::read(&proof_path).unwrap();
+    let mut duplicate: Value = serde_json::from_slice(&good).unwrap();
+    let item = duplicate["results"][0].clone();
+    duplicate["results"].as_array_mut().unwrap().push(item);
+    duplicate["total_tested"] = json!(2);
+    duplicate["loaded_count"] = json!(2);
+    fs::write(&proof_path, serde_json::to_vec(&duplicate).unwrap()).unwrap();
+    assert!(!run_cli(root, &["gate", "--run", "r1", "--json"]).status.success());
+    fs::write(&proof_path, &good).unwrap();
+    fs::write(asm_dir.join("Added.dll"), &core_bytes).unwrap();
+    let incomplete = run_cli(root, &["gate", "--run", "r1", "--json"]);
+    assert!(!incomplete.status.success());
+    assert!(String::from_utf8_lossy(&incomplete.stderr).contains("missing required"));
+    fs::remove_file(asm_dir.join("Added.dll")).unwrap();
+
     let mut tampered = core_bytes;
     tampered.push(0xAA);
     fs::write(asm_dir.join("CoreEngine.dll"), tampered).unwrap();

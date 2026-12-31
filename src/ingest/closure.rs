@@ -631,6 +631,7 @@ pub struct CoreClrAssemblyCheck {
     pub loaded_types: usize,
     #[serde(default)]
     pub outcome: String,
+    pub attestation: Option<ProbeIdentity>,
     pub missing_assemblies: Vec<String>,
     pub missing_types: Vec<String>,
     pub missing_pinvokes: Vec<String>,
@@ -638,7 +639,16 @@ pub struct CoreClrAssemblyCheck {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProbeIdentity {
+    pub schema_version: u32,
+    pub assembly_sha256: String,
+    pub host_sha256: String,
+    pub runtime: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CoreClrVerification {
+    pub complete: bool,
     pub schema_version: u32,
     pub host_command: String,
     pub tiers: String,
@@ -840,6 +850,12 @@ catch (Exception ex)
 Console.WriteLine(JsonSerializer.Serialize(new
 {
     ok,
+    attestation = new {
+        schema_version = 2,
+        assembly_sha256 = HashFile(asmPath),
+        host_sha256 = HashFile(Assembly.GetExecutingAssembly().Location),
+        runtime = RuntimeInformation.FrameworkDescription + " " + RuntimeInformation.RuntimeIdentifier
+    },
     outcome,
     loaded_types = loadedTypes,
     missing_assemblies = missingAssemblies.ToArray(),
@@ -848,6 +864,12 @@ Console.WriteLine(JsonSerializer.Serialize(new
     error
 }));
 return ok ? 0 : 1;
+
+static string HashFile(string path)
+{
+    using var input = File.OpenRead(path);
+    return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)).ToLowerInvariant();
+}
 
 sealed class ProbeLoadContext : AssemblyLoadContext
 {
@@ -928,6 +950,7 @@ struct HostReport {
     ok: bool,
     loaded_types: TypeCount,
     outcome: Option<String>,
+    attestation: Option<ProbeIdentity>,
     error: Option<String>,
     #[serde(default)]
     missing_assemblies: Vec<String>,
@@ -935,6 +958,26 @@ struct HostReport {
     missing_types: Vec<String>,
     #[serde(default)]
     missing_pinvokes: Vec<String>,
+}
+
+pub fn complete_evidence(results: &[CoreClrAssemblyCheck]) -> bool {
+    let Some(identity) = results.first().and_then(|item| item.attestation.as_ref()) else {
+        return false;
+    };
+    let valid_hash = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    valid_hash(&identity.host_sha256) && !identity.runtime.trim().is_empty() &&
+        results.iter().all(|item| {
+            item.ok && item.exit_code == 0 && item.error.is_none()
+                && item.missing_assemblies.is_empty() && item.missing_types.is_empty() && item.missing_pinvokes.is_empty()
+                && match item.outcome.as_str() {
+                    "resource-only" => item.loaded_types == 0 && item.assembly_name.ends_with(".resources"),
+                    "inspected" | "forwarder" | "internal-only" => item.loaded_types > 0,
+                    _ => false,
+                }
+                && item.attestation.as_ref().is_some_and(|e|
+                    e.schema_version == 2 && valid_hash(&item.sha256) && e.assembly_sha256 == item.sha256
+                    && e.runtime == identity.runtime && e.host_sha256 == identity.host_sha256)
+        })
 }
 
 pub fn verify_coreclr_with_host(
@@ -970,6 +1013,7 @@ pub fn verify_coreclr_with_host(
                 exit_code: -1,
                 loaded_types: 0,
                 outcome: "unverified".into(),
+                attestation: None,
                 missing_assemblies: Vec::new(),
                 missing_types: Vec::new(),
                 missing_pinvokes: Vec::new(),
@@ -1032,6 +1076,7 @@ pub fn verify_coreclr_with_host(
 
         let report = serde_json::from_str::<HostReport>(stdout.trim());
         let mut outcome = String::from("invalid");
+        let mut attestation = None;
         let (ok, loaded_types, error) = match report {
             Ok(report) => {
                 for (items, per, all) in [
@@ -1042,6 +1087,7 @@ pub fn verify_coreclr_with_host(
                     per.extend(items);
                     all.extend(per.iter().cloned());
                 }
+                attestation = report.attestation;
                 let count = report.loaded_types.count();
                 outcome = report.outcome.unwrap_or_else(|| if report.ok { "loaded" } else { "failed" }.into());
                 let error = report.error.filter(|s| !s.trim().is_empty()).or_else(|| {
@@ -1075,6 +1121,7 @@ pub fn verify_coreclr_with_host(
             ok,
             exit_code,
             loaded_types,
+            attestation,
             outcome,
             missing_assemblies: missing_asm.into_iter().collect(),
             missing_types: missing_types.into_iter().collect(),
@@ -1084,9 +1131,10 @@ pub fn verify_coreclr_with_host(
     }
 
     let total_tested = results.len();
-    let passed = total_tested > 0 && loaded_count >= min_loaded;
+    let passed = loaded_count > 0 && loaded_count >= min_loaded;
     let verification = CoreClrVerification {
-        schema_version: 1,
+        schema_version: 2,
+        complete: passed && complete_evidence(&results),
         host_command: host_cmd.to_string(),
         tiers: tiers.to_string(),
         total_tested,
@@ -1105,7 +1153,7 @@ pub fn verify_coreclr_with_host(
         {
             fs::create_dir_all(parent)?;
         }
-        fs::write(dest, serde_json::to_vec_pretty(&verification)?)
+        crate::behavior::storage::write(dest, &serde_json::to_vec_pretty(&verification)?, true)
             .with_context(|| format!("write CoreCLR verification proof {}", dest.display()))?;
     }
 
