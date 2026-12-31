@@ -20,6 +20,16 @@ LA_CAB_FILES=128 cargo test --locked --lib sequential_cab_reads -- --nocapture
 
 In PowerShell set `$env:LA_CAB_FILES = "128"` before running the second test. The value is per folder.
 
+## Independent MSI construction
+
+The Windows regression builds a managed library with the .NET Framework compiler, compresses 32 copies with MakeCab and creates an MSI database with Windows Installer. Its File table contains four-byte integers, long names and Component and Directory links. The CLI recovered 32 installed assemblies and 32 separately scoped copies of the same embedded resource. The test compares every SHA-256 digest with the source and verifies the provenance manifest. The MSI is never installed.
+
+Run in PowerShell with a fresh output path.
+
+```powershell
+./tests/installer_live.ps1 -Cli ./target/debug/linux-anything.exe -Destination ./installer-live
+```
+
 ## Managed inventory
 
 The test used the complete installed Microsoft.NETCore.App 10.0.16 Windows runtime directory. The CLI reported 186 artifacts, 80,010,432 artifact bytes, 172 managed assemblies and 676 findings. The harness compares canonical JSON after removing only the cache statistics. Every scan produced the same inventory digest within this run. Paths are part of the report, so digests can differ between machines.
