@@ -277,6 +277,7 @@ fn documents(plan: &Plan, state: &StateFile, focus: Option<&str>) -> Result<Stri
 
 impl Action {
     fn execute(&self) -> Result<(u8, Value)> {
+        let mut delta = None;
         let mut root_causes = None;
         let mut workflows = None;
         let mut seeded_from_ingest: Option<Vec<String>> = None;
@@ -295,6 +296,7 @@ impl Action {
                 };
                 std::env::set_current_dir(path)?;
                 if let Some(ref val) = ingest_val {
+                    delta = val.get("delta").cloned();
                     root_causes = val.get("root_causes").cloned();
                     workflows = val.get("workflows").cloned();
                     seeded_from_ingest = Some(graph::seed_from_ingest(val)?);
@@ -458,6 +460,9 @@ impl Action {
         state.save()?;
         let body = documents(&plan, &state, focus)?;
         let mut result = summary(&plan, &state);
+        if let Some(changes) = delta {
+            result["delta"] = changes;
+        }
         if let Some(causes) = root_causes {
             result["root_causes"] = causes;
         }
