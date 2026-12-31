@@ -622,7 +622,44 @@ pub fn select_probe_assemblies(
         .collect()
 }
 
-pub fn emit_coreclr_probe_host(dest: &Path) -> Result<String> {
+pub fn probe_target(path: &Path, entries: &[AssemblyClosureEntry], requested: Option<&str>) -> Result<String> {
+    let valid = Regex::new(r"^net([89]|[1-9][0-9])\.0$")?;
+    if let Some(tfm) = requested {
+        if !valid.is_match(tfm) {
+            bail!("expected a CoreCLR host target such as net8.0 or net10.0");
+        }
+        return Ok(tfm.into());
+    }
+    let configs = if path.is_dir() {
+        fs::read_dir(path)?.map(|e| e.map(|d| d.path())).collect::<std::io::Result<Vec<_>>>()?
+    } else {
+        vec![path.with_extension("runtimeconfig.json")]
+    };
+    let mut targets = BTreeSet::new();
+    for config in configs {
+        if config.is_file() && config.to_string_lossy().ends_with(".runtimeconfig.json") {
+            let value: serde_json::Value = serde_json::from_reader(fs::File::open(&config)?)
+                .with_context(|| format!("read {}", config.display()))?;
+            if let Some(tfm) = value["runtimeOptions"]["tfm"].as_str().filter(|v| valid.is_match(v)) {
+                targets.insert(tfm.to_string());
+            }
+        }
+    }
+    if targets.is_empty() {
+        for framework in entries.iter().filter_map(|e| e.target_framework.as_deref()) {
+            let tfm = framework.replace(".NETCoreApp,Version=v", "net");
+            if valid.is_match(&tfm) {
+                targets.insert(tfm);
+            }
+        }
+    }
+    if targets.len() > 1 {
+        bail!("multiple runtimes detected {targets:?}, select the entry runtime with --tfm");
+    }
+    Ok(targets.pop_first().unwrap_or_else(|| "net8.0".into()))
+}
+
+pub fn emit_coreclr_probe_host(dest: &Path, target: &str) -> Result<String> {
     fs::create_dir_all(dest)
         .with_context(|| format!("create probe host directory {}", dest.display()))?;
     let csproj = r#"<Project Sdk="Microsoft.NET.Sdk">
@@ -712,17 +749,17 @@ catch (FileNotFoundException ex)
     CollectMessage(ex.Message);
     error = ex.Message;
 }
+catch (DllNotFoundException ex)
+{
+    ok = false;
+    CollectMessage(ex.Message);
+    error = ex.Message;
+}
 catch (TypeLoadException ex)
 {
     ok = false;
     if (!string.IsNullOrEmpty(ex.TypeName))
         missingTypes.Add(ex.TypeName);
-    CollectMessage(ex.Message);
-    error = ex.Message;
-}
-catch (DllNotFoundException ex)
-{
-    ok = false;
     CollectMessage(ex.Message);
     error = ex.Message;
 }
@@ -803,7 +840,7 @@ sealed class ProbeLoadContext : AssemblyLoadContext
     }
 }
 "#;
-    fs::write(dest.join("CoreClrProbe.csproj"), csproj)
+    fs::write(dest.join("CoreClrProbe.csproj"), csproj.replace("net8.0", target))
         .with_context(|| format!("write CoreClrProbe.csproj in {}", dest.display()))?;
     fs::write(dest.join("Program.cs"), program)
         .with_context(|| format!("write Program.cs in {}", dest.display()))?;
