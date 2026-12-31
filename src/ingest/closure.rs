@@ -810,17 +810,34 @@ sealed class ProbeLoadContext : AssemblyLoadContext
     Ok(dest.display().to_string())
 }
 
-fn collect_json_strings(obj: &serde_json::Map<String, serde_json::Value>, key: &str, per: &mut BTreeSet<String>, all: &mut BTreeSet<String>) {
-    if let Some(arr) = obj.get(key).and_then(|v| v.as_array()) {
-        for item in arr {
-            if let Some(s) = item.as_str()
-                && !s.is_empty()
-            {
-                per.insert(s.to_string());
-                all.insert(s.to_string());
-            }
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum TypeCount {
+    Count(usize),
+    Names(Vec<String>),
+}
+
+impl TypeCount {
+    fn count(&self) -> usize {
+        match self {
+            Self::Count(n) => *n,
+            Self::Names(names) if names.iter().all(|name| !name.trim().is_empty()) => names.len(),
+            _ => 0,
         }
     }
+}
+
+#[derive(Deserialize)]
+struct HostReport {
+    ok: bool,
+    loaded_types: TypeCount,
+    error: Option<String>,
+    #[serde(default)]
+    missing_assemblies: Vec<String>,
+    #[serde(default)]
+    missing_types: Vec<String>,
+    #[serde(default)]
+    missing_pinvokes: Vec<String>,
 }
 
 pub fn verify_coreclr_with_host(
@@ -915,59 +932,31 @@ pub fn verify_coreclr_with_host(
             all_missing_pinvokes.insert(cap[1].to_string());
         }
 
-        let mut ok = output.status.success();
-        let mut loaded_types = usize::from(ok);
-        let mut error = None;
-
-        if let Ok(v) = serde_json::from_str::<serde_json::Value>(stdout.trim())
-            && let Some(obj) = v.as_object()
-        {
-            if let Some(flag) = obj.get("ok").and_then(|x| x.as_bool()) {
-                ok = ok && flag;
-            }
-            collect_json_strings(obj, "missing_assemblies", &mut missing_asm, &mut all_missing_asm);
-            collect_json_strings(obj, "missing_types", &mut missing_types, &mut all_missing_types);
-            collect_json_strings(
-                obj,
-                "missing_pinvokes",
-                &mut missing_pinvokes,
-                &mut all_missing_pinvokes,
-            );
-            if let Some(lt) = obj.get("loaded_types") {
-                if let Some(arr) = lt.as_array() {
-                    loaded_types = arr.len();
-                } else if let Some(n) = lt.as_u64() {
-                    loaded_types = n as usize;
-                } else {
-                    loaded_types = 0;
+        let report = serde_json::from_str::<HostReport>(stdout.trim());
+        let (ok, loaded_types, error) = match report {
+            Ok(report) => {
+                for (items, per, all) in [
+                    (report.missing_assemblies, &mut missing_asm, &mut all_missing_asm),
+                    (report.missing_types, &mut missing_types, &mut all_missing_types),
+                    (report.missing_pinvokes, &mut missing_pinvokes, &mut all_missing_pinvokes),
+                ] {
+                    per.extend(items);
+                    all.extend(per.iter().cloned());
                 }
-                if loaded_types == 0 {
-                    ok = false;
-                    error = Some("host returned 0 loaded types".to_string());
-                }
-            } else if !ok {
-                loaded_types = 0;
+                let count = report.loaded_types.count();
+                let error = report.error.filter(|s| !s.trim().is_empty()).or_else(|| {
+                    if !output.status.success() || !report.ok {
+                        Some(format!("host rejected assembly (exit {exit_code})"))
+                    } else if count == 0 {
+                        Some("host returned 0 loaded types".into())
+                    } else {
+                        None
+                    }
+                });
+                (error.is_none(), count, error)
             }
-            if !ok && error.is_none() {
-                error = obj
-                    .get("error")
-                    .and_then(|x| x.as_str())
-                    .map(str::to_string);
-            }
-        } else if !ok {
-            let trimmed_err = stderr.trim();
-            let fallback = if !trimmed_err.is_empty() {
-                trimmed_err
-            } else {
-                stdout.trim()
-            };
-            error = Some(if !fallback.is_empty() {
-                fallback.to_string()
-            } else {
-                format!("host exited with code {exit_code}")
-            });
-            loaded_types = 0;
-        }
+            Err(err) => (false, 0, Some(format!("invalid probe response: {err} {}", stderr.trim()))),
+        };
 
         if ok {
             loaded_count += 1;
