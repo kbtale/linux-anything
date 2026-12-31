@@ -573,6 +573,8 @@ pub struct CoreClrAssemblyCheck {
     pub ok: bool,
     pub exit_code: i32,
     pub loaded_types: usize,
+    #[serde(default)]
+    pub outcome: String,
     pub missing_assemblies: Vec<String>,
     pub missing_types: Vec<String>,
     pub missing_pinvokes: Vec<String>,
@@ -708,26 +710,35 @@ void CollectMessage(string msg)
 }
 
 var resolver = new AssemblyDependencyResolver(asmPath);
-var alc = new ProbeLoadContext(asmPath, resolver, shimDir, missingAssemblies, missingPinvokes);
+var alc = new ProbeLoadContext(asmPath, resolver, shimDir);
 var loadedTypes = 0;
 string? error = null;
 var ok = true;
+var outcome = "failed";
 
 try
 {
     var asm = alc.LoadFromAssemblyPath(asmPath);
-    var types = asm.GetExportedTypes();
-    loadedTypes = types.Length;
-    if (loadedTypes == 0)
+    var types = asm.GetTypes();
+    var forwarded = asm.GetForwardedTypes();
+    loadedTypes = types.Length + forwarded.Length;
+    if (types.Any(t => t.IsVisible)) outcome = "inspected";
+    else if (forwarded.Length > 0) outcome = "forwarder";
+    else if (types.Length > 0) outcome = "internal-only";
+    else if (asm.GetName().Name?.EndsWith(".resources", StringComparison.Ordinal) == true
+        && !string.IsNullOrEmpty(asm.GetName().CultureName)
+        && asm.GetManifestResourceNames().Length > 0) outcome = "resource-only";
+    else
     {
         ok = false;
-        error = "assembly exported 0 types";
+        error = "assembly has no inspectable types or satellite resources";
     }
 }
 catch (ReflectionTypeLoadException ex)
 {
     ok = false;
     loadedTypes = ex.Types.Count(t => t != null);
+    outcome = loadedTypes > 0 ? "partial" : "failed";
     foreach (var inner in ex.LoaderExceptions)
     {
         if (inner == null) continue;
@@ -773,6 +784,7 @@ catch (Exception ex)
 Console.WriteLine(JsonSerializer.Serialize(new
 {
     ok,
+    outcome,
     loaded_types = loadedTypes,
     missing_assemblies = missingAssemblies.ToArray(),
     missing_types = missingTypes.ToArray(),
@@ -786,21 +798,15 @@ sealed class ProbeLoadContext : AssemblyLoadContext
     private readonly AssemblyDependencyResolver _resolver;
     private readonly string _baseDir;
     private readonly string? _shimDir;
-    private readonly SortedSet<string> _missingAssemblies;
-    private readonly SortedSet<string> _missingPinvokes;
 
     public ProbeLoadContext(
         string asmPath,
         AssemblyDependencyResolver resolver,
-        string? shimDir,
-        SortedSet<string> missingAssemblies,
-        SortedSet<string> missingPinvokes) : base(isCollectible: true)
+        string? shimDir) : base(isCollectible: true)
     {
         _resolver = resolver;
         _baseDir = Path.GetDirectoryName(asmPath) ?? ".";
         _shimDir = shimDir;
-        _missingAssemblies = missingAssemblies;
-        _missingPinvokes = missingPinvokes;
     }
 
     protected override Assembly? Load(AssemblyName assemblyName)
@@ -811,8 +817,6 @@ sealed class ProbeLoadContext : AssemblyLoadContext
         var sibling = Path.Combine(_baseDir, (assemblyName.Name ?? "") + ".dll");
         if (File.Exists(sibling))
             return LoadFromAssemblyPath(sibling);
-        if (!string.IsNullOrEmpty(assemblyName.FullName))
-            _missingAssemblies.Add(assemblyName.FullName);
         return null;
     }
 
@@ -835,7 +839,6 @@ sealed class ProbeLoadContext : AssemblyLoadContext
                     return handle;
             }
         }
-        _missingPinvokes.Add(unmanagedDllName);
         return IntPtr.Zero;
     }
 }
@@ -868,6 +871,7 @@ impl TypeCount {
 struct HostReport {
     ok: bool,
     loaded_types: TypeCount,
+    outcome: Option<String>,
     error: Option<String>,
     #[serde(default)]
     missing_assemblies: Vec<String>,
@@ -909,6 +913,7 @@ pub fn verify_coreclr_with_host(
                 ok: false,
                 exit_code: -1,
                 loaded_types: 0,
+                outcome: "unverified".into(),
                 missing_assemblies: Vec::new(),
                 missing_types: Vec::new(),
                 missing_pinvokes: Vec::new(),
@@ -970,6 +975,7 @@ pub fn verify_coreclr_with_host(
         }
 
         let report = serde_json::from_str::<HostReport>(stdout.trim());
+        let mut outcome = String::from("invalid");
         let (ok, loaded_types, error) = match report {
             Ok(report) => {
                 for (items, per, all) in [
@@ -981,9 +987,15 @@ pub fn verify_coreclr_with_host(
                     all.extend(per.iter().cloned());
                 }
                 let count = report.loaded_types.count();
+                outcome = report.outcome.unwrap_or_else(|| if report.ok { "loaded" } else { "failed" }.into());
                 let error = report.error.filter(|s| !s.trim().is_empty()).or_else(|| {
                     if !output.status.success() || !report.ok {
                         Some(format!("host rejected assembly (exit {exit_code})"))
+                    } else if outcome == "resource-only" {
+                        (count != 0 || !entry.assembly_name.ends_with(".resources"))
+                            .then(|| "invalid resource-only report".into())
+                    } else if !matches!(outcome.as_str(), "loaded" | "inspected" | "internal-only" | "forwarder") {
+                        Some(format!("unexpected probe outcome: {outcome}"))
                     } else if count == 0 {
                         Some("host returned 0 loaded types".into())
                     } else {
@@ -1007,6 +1019,7 @@ pub fn verify_coreclr_with_host(
             ok,
             exit_code,
             loaded_types,
+            outcome,
             missing_assemblies: missing_asm.into_iter().collect(),
             missing_types: missing_types.into_iter().collect(),
             missing_pinvokes: missing_pinvokes.into_iter().collect(),
