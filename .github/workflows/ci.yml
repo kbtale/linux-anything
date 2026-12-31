@@ -42,3 +42,6 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - run: python tests/shim_live.py
+      - name: Verify installed paths with Windows Installer and MSZIP
+        shell: pwsh
+        run: ./tests/installer_live.ps1 -Cli ./target/debug/linux-anything.exe -Destination "$env:RUNNER_TEMP/installer-live"

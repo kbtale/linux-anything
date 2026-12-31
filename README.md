@@ -114,6 +114,8 @@ The CLI analyzes, records, replays and compares locally, without telemetry or ba
 
 These checks identify dependencies in source trees (`assess`) and shipped applications (`ingest`). You or your agent still adapt the platform-specific code.
 
+For packaged applications, see [installer analysis and .NET verification](docs/installer-verification.md) and the [v0.20.0 benchmarks](docs/benchmarks-0.20.0.md).
+
 | Stack | What linux-anything can identify |
 | --- | --- |
 | **.NET** · C#, F#, VB.NET | MSBuild targets and references, WPF and Windows Forms flags, WinUI API references, P/Invoke, managed assemblies, WinRT metadata and selected XAML/BAML event handlers |
