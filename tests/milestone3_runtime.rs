@@ -416,6 +416,18 @@ print(json.dumps({"ok": True, "loaded_types": ["CoreEngine.Bridge"]}))
         "{fv}"
     );
 
+    assert!(fv["verification"]["results"][0]["error"].as_str().unwrap().contains("DevExpress.Data"));
+    for response in ["", "invalid", "{}", r#"{"ok":true}"#, r#"{"loaded_types":1}"#, r#"{"ok":true,"loaded_types":[null]}"#] {
+        fs::write(root.join("invalid.py"), format!("print('{response}')")).unwrap();
+        let result = run_cli(root, &[
+            "dotnet-probe", asm_dir.to_str().unwrap(), "--verify-host", "python invalid.py", "--json",
+        ]);
+        assert_eq!(result.status.code(), Some(1));
+        let parsed: Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert_eq!(parsed["verification"]["loaded_count"], 0);
+        assert_eq!(parsed["verification"]["passed"], false);
+    }
+
     let empty_out = run_cli(
         root,
         &[
