@@ -789,3 +789,29 @@ fn platform_imports_are_inventoried_without_fabricated_windows_shims() {
     assert_eq!(imports["libc.dylib"], "macos");
     assert_eq!(imports["System/AGL.framework/AGL"], "macos");
 }
+
+#[test]
+fn sibling_resolution_is_independent_of_plugin_directory_order() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let emit = |path: &Path, name: &str, refs: &[&str]| {
+        fs::write(path.join(format!("{name}.dll")), build_synthetic_dotnet_dll(&ManagedSpec {
+            name, refs, pinvokes: &[], il_only: true,
+        })).unwrap();
+    };
+    emit(&app, "Runner", &["Shared"]);
+    emit(&app, "Shared", &["System.Runtime"]);
+    for plugin in ["zplugin", "aplugin"] {
+        let plugin = root.path().join(plugin);
+        fs::create_dir(&plugin).unwrap();
+        emit(&plugin, "Shared", &["System.Windows.Forms"]);
+        let result = cli(root.path(), &["dotnet-probe", ".", "--tiers", "all"], 0);
+        let runner = &result["closure"]["assemblies"][0];
+        assert_eq!(runner["dependency_paths"][0], "app/Shared.dll");
+        assert_eq!(runner["transitive_blockers"].as_array().unwrap().len(), 0);
+    }
+    fs::remove_file(app.join("Shared.dll")).unwrap();
+    let result = cli(root.path(), &["dotnet-probe", ".", "--tiers", "all"], 0);
+    assert!(result["closure"]["assemblies"][0]["resolution_issues"][0].as_str().unwrap().contains("ambiguous"));
+}
