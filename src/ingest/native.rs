@@ -1108,6 +1108,16 @@ fn decode_string_pool(pool: &[u8], data: &[u8]) -> Result<(Vec<String>, usize)> 
     Ok((strings, ref_size))
 }
 
+fn column_width(ty: u16, ref_size: usize) -> usize {
+    if ty & 0x0800 != 0 {
+        ref_size
+    } else if ty & 0xff == 4 {
+        4
+    } else {
+        2
+    }
+}
+
 fn read_str_ref(raw: &[u8], off: usize, ref_size: usize, pool: &[String]) -> Option<String> {
     let idx = if ref_size == 3 {
         let s = raw.get(off..off + 3)?;
@@ -1580,16 +1590,7 @@ pub fn parse_msi_reader<R: Read + Seek>(
                     let ty = u16_le(cols, rows * (ref_size * 2 + 2) + r * 2)
                         .unwrap_or(0)
                         .wrapping_sub(0x8000);
-                    let size = if (ty & 0x0800) != 0 {
-                        ref_size
-                    } else if (ty & 0x0100) != 0 {
-                        2
-                    } else if (ty & 0x0400) != 0 {
-                        let w = (ty & 0x00FF) as usize;
-                        if w == 2 { 2 } else { 4 }
-                    } else {
-                        2
-                    };
+                    let size = column_width(ty, ref_size);
                     entries_col.push((tbl, num, name, size));
                 }
                 entries_col.sort_by_key(|x| (x.0.clone(), x.1));
@@ -2173,4 +2174,14 @@ pub fn inspect_app_bundle(dir: &Path) -> Result<AppBundleInfo> {
         opaque_resources,
         code_signed,
     })
+}
+
+#[test]
+fn wix_column_offsets_follow_the_pool_reference_size() {
+    for refs in [2, 3] {
+        let widths = [0x2d48, 0x0d48, 0x0fff, 0x0104, 0x1d48, 0x1d14, 0x1502, 0x0104]
+            .map(|ty| column_width(ty, refs));
+        assert_eq!(widths, [refs, refs, refs, 4, refs, refs, 2, 4]);
+        assert_eq!(read_str_ref(&[0, 1, 0, 0], 1, refs, &[String::new(), "A".into()]).as_deref(), Some("A"));
+    }
 }

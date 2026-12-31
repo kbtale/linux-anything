@@ -1186,6 +1186,9 @@ fn build_msi_with_cab(cab_bytes: &[u8], file_rows: &[(&str, &str)]) -> Vec<u8> {
     let s_file_tbl = intern("File");
     let s_file_col = intern("File");
     let s_fname_col = intern("FileName");
+    let size = intern("FileSize");
+    let sequence = intern("Sequence");
+    let attributes = intern("Attributes");
     let s_prop_name = intern("ProductName");
     let s_prop_val = intern("CabAcmeApp");
 
@@ -1205,29 +1208,25 @@ fn build_msi_with_cab(cab_bytes: &[u8], file_rows: &[(&str, &str)]) -> Vec<u8> {
         str_data.extend_from_slice(b);
     }
 
-    // _Columns table: 2 rows for table "File": col 1 = "File" (string), col 2 = "FileName" (string)
     let mut cols_tbl = Vec::new();
-    for tbl in [s_file_tbl, s_file_tbl] {
-        cols_tbl.extend_from_slice(&tbl.to_le_bytes());
+    for word in [s_file_tbl; 5].into_iter()
+        .chain(0x8001u16..=0x8005)
+        .chain([s_file_col, size, s_fname_col, attributes, sequence])
+        .chain([0x8800, 0x8104, 0x8800, 0x9502, 0x8104])
+    {
+        cols_tbl.extend_from_slice(&word.to_le_bytes());
     }
-    for num in [0x8001u16, 0x8002u16] {
-        cols_tbl.extend_from_slice(&num.to_le_bytes());
-    }
-    for cname in [s_file_col, s_fname_col] {
-        cols_tbl.extend_from_slice(&cname.to_le_bytes());
-    }
-    for ty in [0x8800u16, 0x8800u16] {
-        cols_tbl.extend_from_slice(&ty.to_le_bytes());
-    }
-
-    // File table (column-major): all keys, then all file names
     let mut file_tbl = Vec::new();
     for (k, _) in &row_ids {
         file_tbl.extend_from_slice(&k.to_le_bytes());
     }
+    for _ in &row_ids {
+        file_tbl.extend_from_slice(&0x80010000u32.to_le_bytes());
+    }
     for (_, f) in &row_ids {
         file_tbl.extend_from_slice(&f.to_le_bytes());
     }
+    file_tbl.resize(file_tbl.len() + row_ids.len() * 6, 0);
 
     let mut prop_tbl = Vec::new();
     prop_tbl.extend_from_slice(&s_prop_name.to_le_bytes());
