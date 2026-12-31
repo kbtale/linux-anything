@@ -514,6 +514,9 @@ fn record_managed_findings(
         }
     }
     for imp in &mgd.native_imports {
+        if closure::import_platform(&imp.library) != "windows" {
+            continue;
+        }
         incompat.push(IncompatibleDep {
             artifact: display_rel.to_string(),
             name: format!("{}!{}", imp.library, imp.entry_point),

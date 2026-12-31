@@ -770,3 +770,22 @@ fn msi_cab_containing_dotnet_assemblies_produces_closure_report() {
     assert_eq!(cl["tier_counts"]["tier1-portable-coreclr"], 1, "{cl}");
     assert_eq!(cl["tier_counts"]["tier4-native-gpu"], 1, "{cl}");
 }
+
+#[test]
+fn platform_imports_are_inventoried_without_fabricated_windows_shims() {
+    let dir = tempfile::tempdir().unwrap();
+    let bytes = build_synthetic_dotnet_dll(&ManagedSpec {
+        name: "NativeClient",
+        refs: &["System.Runtime"],
+        pinvokes: &[("libdl.so.2", "dlclose"), ("libc.dylib", "free"), ("System/AGL.framework/AGL", "agl")],
+        il_only: true,
+    });
+    fs::write(dir.path().join("NativeClient.dll"), bytes).unwrap();
+    let report = cli(dir.path(), &["dotnet-probe", ".", "--tiers", "all"], 0);
+    let closure = &report["closure"];
+    assert_eq!(closure["native_shims"].as_array().unwrap().len(), 0);
+    let imports = &closure["assemblies"][0]["platform_imports"];
+    assert_eq!(imports["libdl.so.2"], "linux");
+    assert_eq!(imports["libc.dylib"], "macos");
+    assert_eq!(imports["System/AGL.framework/AGL"], "macos");
+}
