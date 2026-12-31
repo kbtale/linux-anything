@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::{BufReader, Cursor, Read},
+    io::{BufReader, Cursor, Read, Seek, Write},
     path::{Path, PathBuf},
     process::ExitCode,
 };
@@ -492,7 +492,7 @@ fn record_managed_findings(
     incompat: &mut Vec<IncompatibleDep>,
     ui_traces: &mut Vec<UiTrace>,
     opaque: &mut Vec<OpaqueItem>,
-    pending_writes: &mut Vec<PendingWrite>,
+    pending_writes: &mut Staging,
     managed_snapshots: &mut Vec<closure::ManagedSnapshot>,
 ) -> Result<ManagedInfo> {
     let mut mgd = managed::parse_managed(data, pe, ext)?;
@@ -597,22 +597,21 @@ fn record_managed_findings(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn inspect_msi_outcome(
+fn inspect_msi<R: Read + Seek>(
     display_rel: &str,
-    outcome: native::MsiCabinetOutcome,
+    reader: &mut R,
+    max_files: usize,
+    max_bytes: u64,
+    unpacking: bool,
     findings: &mut Vec<IngestFinding>,
     incompat: &mut Vec<IncompatibleDep>,
     ui_traces: &mut Vec<UiTrace>,
     opaque: &mut Vec<OpaqueItem>,
     warnings: &mut Vec<String>,
-    pending_writes: &mut Vec<PendingWrite>,
+    pending_writes: &mut Staging,
     managed_snapshots: &mut Vec<closure::ManagedSnapshot>,
-) -> MsiInfo {
-    for mut item in outcome.opaque {
-        item.path = format!("{display_rel}!{}", item.path);
-        opaque.push(item);
-    }
-    for ef in outcome.extracted {
+) -> Result<MsiInfo> {
+    let outcome = native::parse_msi_reader(reader, max_files, max_bytes, unpacking, &mut |ef| {
         let origin = format!("{display_rel}!{}!{}", ef.cab_name, ef.cab_entry);
         let lower = ef.path.to_ascii_lowercase();
         let ext = Path::new(&lower)
@@ -651,8 +650,52 @@ fn inspect_msi_outcome(
             kind: kind.to_string(),
             data: ef.data,
         });
+        Ok(())
+    })?;
+    for mut item in outcome.opaque {
+        item.path = format!("{display_rel}!{}", item.path);
+        opaque.push(item);
     }
-    outcome.info
+    Ok(outcome.info)
+}
+
+struct Staging {
+    spool: Option<File>,
+    entries: Vec<ProvenanceEntry>,
+    max_files: usize,
+    remaining: u64,
+    failure: Option<anyhow::Error>,
+}
+
+impl Staging {
+    fn new(enabled: bool, max_files: usize, remaining: u64) -> Result<Self> {
+        Ok(Self {
+            spool: enabled.then(tempfile::tempfile).transpose()?,
+            entries: Vec::new(),
+            max_files,
+            remaining,
+            failure: None,
+        })
+    }
+
+    fn push(&mut self, item: PendingWrite) {
+        if self.failure.is_none() {
+            self.failure = self.stage(item).err();
+        }
+    }
+
+    fn stage(&mut self, item: PendingWrite) -> Result<()> {
+        let Some(file) = &mut self.spool else { return Ok(()) };
+        ensure!(self.entries.len() < self.max_files, "extracted file count exceeds limit");
+        let size = item.data.len() as u64;
+        self.remaining = self.remaining.checked_sub(size).context("extracted bytes exceed limit")?;
+        let path = archive::safe_rel_path(&item.rel)?;
+        file.write_all(&item.data)?;
+        self.entries.push(ProvenanceEntry {
+            path, origin: item.origin, kind: item.kind, size, sha256: digest(&item.data),
+        });
+        Ok(())
+    }
 }
 
 struct PendingWrite {
@@ -671,7 +714,7 @@ struct IngestCtx {
     ui_traces: Vec<UiTrace>,
     opaque: Vec<OpaqueItem>,
     warnings: Vec<String>,
-    pending: Vec<PendingWrite>,
+    pending: Staging,
     managed_snapshots: Vec<closure::ManagedSnapshot>,
 }
 
@@ -930,10 +973,9 @@ fn ingest_single_file(
         let mut msi_reader = BufReader::new(
             File::open(file_path).with_context(|| format!("open {}", file_path.display()))?,
         );
-        let outcome = native::parse_msi_reader(&mut msi_reader, max_files, max_bytes, unpacking)?;
-        let msi = inspect_msi_outcome(
+        let msi = inspect_msi(
             display_rel,
-            outcome,
+            &mut msi_reader, max_files, max_bytes, unpacking,
             findings,
             incompat,
             ui_traces,
@@ -941,7 +983,7 @@ fn ingest_single_file(
             warnings,
             pending_writes,
             managed_snapshots,
-        );
+        )?;
         return Ok(Some(ArtifactReport {
             path: display_rel.to_string(),
             track: 4,
@@ -1280,7 +1322,7 @@ fn process_bundle_extracted(
     ui_traces: &mut Vec<UiTrace>,
     opaque: &mut Vec<OpaqueItem>,
     warnings: &mut Vec<String>,
-    pending_writes: &mut Vec<PendingWrite>,
+    pending_writes: &mut Staging,
     managed_snapshots: &mut Vec<closure::ManagedSnapshot>,
 ) {
     for ef in extracted {
@@ -1292,21 +1334,15 @@ fn process_bundle_extracted(
         if allow_nested_msi && (ext == "msi" || ef.data.starts_with(&CFBF_MAGIC)) {
             let nested_origin = format!("{artifact}!{}", ef.path);
             let mut cur = Cursor::new(ef.data.as_slice());
-            match native::parse_msi_reader(&mut cur, max_files, max_bytes, unpacking) {
-                Ok(outcome) => {
-                    let _ = inspect_msi_outcome(
-                        &nested_origin,
-                        outcome,
-                        findings,
-                        incompat,
-                        ui_traces,
-                        opaque,
-                        warnings,
-                        pending_writes,
-                        managed_snapshots,
-                    );
+            if let Err(e) = inspect_msi(
+                &nested_origin, &mut cur, max_files, max_bytes, unpacking, findings, incompat,
+                ui_traces, opaque, warnings, pending_writes, managed_snapshots,
+            ) {
+                if unpacking {
+                    pending_writes.failure = Some(e.context("nested MSI extraction failed"));
+                } else {
+                    warnings.push(format!("{nested_origin}: nested MSI parse failed: {e}"));
                 }
-                Err(e) => warnings.push(format!("{nested_origin}: nested MSI parse failed: {e}")),
             }
             pending_writes.push(PendingWrite {
                 rel: format!("extracted/{}", ef.path),
@@ -1387,10 +1423,11 @@ fn process_bundle_extracted(
 fn write_unpacked(
     target_dir: &Path,
     source_path: &Path,
-    pending: &[PendingWrite],
-    max_files: usize,
-    max_bytes: u64,
+    mut pending: Staging,
 ) -> Result<Provenance> {
+    if let Some(error) = pending.failure {
+        return Err(error);
+    }
     if target_dir.exists() {
         ensure!(
             target_dir.is_dir(),
@@ -1406,23 +1443,12 @@ fn write_unpacked(
         fs::create_dir_all(target_dir)?;
     }
     let root = target_dir.canonicalize()?;
-    ensure!(
-        pending.len() <= max_files,
-        "extracted file count {} exceeds limit {max_files}",
-        pending.len()
-    );
-    let mut total = 0u64;
-    let mut entries = Vec::with_capacity(pending.len());
-    for item in pending {
-        let rel = archive::safe_rel_path(&item.rel)?;
-        total = total
-            .checked_add(item.data.len() as u64)
-            .context("unpack size overflow")?;
-        ensure!(
-            total <= max_bytes,
-            "extracted bytes exceed limit {max_bytes}"
-        );
-        let dest = root.join(&rel);
+    let mut entries = pending.entries;
+    let spool = pending.spool.as_mut().context("missing unpack spool")?;
+    spool.rewind()?;
+    for item in &entries {
+        let rel = &item.path;
+        let dest = root.join(rel);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
             let cp = parent.canonicalize()?;
@@ -1431,14 +1457,9 @@ fn write_unpacked(
                 "unpack path escapes workspace: {rel}"
             );
         }
-        storage::write(&dest, &item.data, false)?;
-        entries.push(ProvenanceEntry {
-            path: rel,
-            origin: item.origin.clone(),
-            kind: item.kind.clone(),
-            size: item.data.len() as u64,
-            sha256: digest(&item.data),
-        });
+        let mut bytes = vec![0; usize::try_from(item.size)?];
+        spool.read_exact(&mut bytes)?;
+        storage::write(&dest, &bytes, false)?;
     }
     entries.sort_by(|a, b| a.path.cmp(&b.path));
     let (source_sha256, source_size) = if source_path.is_file() {
@@ -1569,7 +1590,7 @@ pub fn ingest_path(
         ui_traces: Vec::new(),
         opaque: Vec::new(),
         warnings: Vec::new(),
-        pending: Vec::new(),
+        pending: Staging::new(unpack.is_some(), max_files, max_bytes)?,
         managed_snapshots: Vec::new(),
     };
 
@@ -1672,9 +1693,7 @@ pub fn ingest_path(
         Some(write_unpacked(
             dir,
             path,
-            &ctx.pending,
-            max_files,
-            max_bytes,
+            ctx.pending,
         )?)
     } else {
         None
@@ -1916,4 +1935,25 @@ impl Action {
             }
         }
     }
+}
+
+#[test]
+fn staging_discards_scan_payloads_and_enforces_shared_unpack_limits() {
+    let item = || PendingWrite {
+        rel: "extracted/member".into(),
+        origin: "a.msi".into(),
+        kind: "asset".into(),
+        data: vec![0; 65536],
+    };
+    let mut scan = Staging::new(false, 20, 65536).unwrap();
+    for _ in 0..128 {
+        scan.push(item());
+    }
+    assert!(scan.entries.is_empty() && scan.spool.is_none());
+    let mut staged = Staging::new(true, 20, 65536).unwrap();
+    staged.push(item());
+    staged.push(item());
+    assert_eq!(staged.entries.len(), 1);
+    assert!(staged.failure.is_some());
+    assert_eq!(staged.spool.unwrap().metadata().unwrap().len(), 65536);
 }
