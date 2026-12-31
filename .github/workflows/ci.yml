@@ -24,6 +24,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - run: python tests/shim_live.py
       - run: python tests/coreclr_live.py target/debug/linux-anything net8.0
       - run: python tests/coreclr_live.py target/debug/linux-anything net10.0
       - run: cargo package --list --locked --allow-dirty
@@ -40,3 +41,4 @@ jobs:
         run: choco install ffmpeg --no-progress -y
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+      - run: python tests/shim_live.py
