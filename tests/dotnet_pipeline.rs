@@ -444,6 +444,10 @@ fn plan_from_ingest_builds_layered_dag_and_bridge_emits_dllimport_resolver() {
     ] {
         let applied = cli(&ws, &["bridge", task_id, "--apply"], 0);
         assert_eq!(applied["apply"], true);
+        assert_eq!(
+            fs::read_to_string(ws.join(format!("linux/{task_id}/shim_probe.py"))).unwrap(),
+            include_str!("../templates/shim_probe.py")
+        );
         let resolver = fs::read_to_string(ws.join(format!("linux/{task_id}/DllImportResolver.cs")))
             .unwrap();
         assert!(

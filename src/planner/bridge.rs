@@ -200,6 +200,9 @@ subprocess.run([args.cli, "gate", "--scope", "{name}"], **common)
     if has_dotnet_rule || !matched_shims.is_empty() {
         let resolver_path = format!("{directory}/DllImportResolver.cs");
         contract["csharp_resolver"] = json!(resolver_path);
+        let probe_path = format!("{directory}/shim_probe.py");
+        contract["native_probe"] = json!({"path":probe_path, "abi":"cdecl-i32", "imports":matched_shims});
+        files.insert(probe_path, include_str!("../../templates/shim_probe.py").into());
         files.insert(
             resolver_path,
             csharp_resolver_source(name, &matched_shims),
