@@ -842,3 +842,24 @@ fn cache_preserves_findings_and_invalidates_corrupt_and_changed_entries() {
     assert_eq!(changed["dotnet_closure"]["assemblies"][0]["assembly_name"], "Other");
     cli(root.path(), &["ingest", "app", "--cache-dir", "app/inventory"], 2);
 }
+
+#[test]
+fn workflow_coverage_is_scoped_cycle_safe_and_reports_missing_edges() {
+    let root = tempfile::tempdir().unwrap();
+    for (name, refs) in [
+        ("Runner", vec!["Engine"]),
+        ("Engine", vec!["Runner", "UninstalledPlugin"]),
+        ("Editor", vec!["System.Windows.Forms", "Engine"]),
+    ] {
+        fs::write(root.path().join(format!("{name}.dll")), build_synthetic_dotnet_dll(&ManagedSpec {
+            name, refs: &refs, pinvokes: &[], il_only: true,
+        })).unwrap();
+    }
+    let result = cli(root.path(), &["ingest", ".", "--entry", "Editor.dll", "--entry", "Runner.dll"], 0);
+    let flows = &result["workflows"];
+    assert_eq!(flows[0]["entry"], "Runner.dll");
+    assert_eq!(flows[0]["reachable"], json!(["Engine.dll","Runner.dll"]));
+    assert_eq!(flows[0]["unresolved"]["Engine.dll"][0], "UninstalledPlugin");
+    assert!(flows[1]["blockers"]["Editor.dll"].is_array());
+    cli(root.path(), &["ingest", ".", "--entry", "Wrong.dll"], 2);
+}
