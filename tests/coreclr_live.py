@@ -42,6 +42,24 @@ with tempfile.TemporaryDirectory() as temp:
     run(cli, "dotnet-probe", dll, "--tiers", "all", "--verify-host", f'dotnet "{dll}"', "--save-proof", receipt, "--json")
     proof = json.loads(receipt.read_bytes())
     assert proof["complete"] and proof["results"][0]["attestation"]["runtime"], proof
+    for name, code, expected in [
+        ("Strings.resources", '[assembly: System.Reflection.AssemblyCulture("fr")]', "resource-only"),
+        ("Facade", '[assembly: System.Runtime.CompilerServices.TypeForwardedTo(typeof(System.Text.StringBuilder))]', "forwarder"),
+    ]:
+        fixture = root / name
+        fixture.mkdir()
+        (fixture / "Text.xml").write_text("<sample/>")
+        (fixture / "Types.cs").write_text(code)
+        (fixture / f"{name}.csproj").write_text(
+            f'<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>{tfm}</TargetFramework>'
+            '<GenerateAssemblyInfo>false</GenerateAssemblyInfo></PropertyGroup>'
+            '<ItemGroup><EmbeddedResource Include="Text.xml" /></ItemGroup></Project>'
+        )
+        run("dotnet", "build", fixture, "--nologo", "-p:NuGetAudit=false")
+        assembly = fixture / "bin" / "Debug" / tfm / f"{name}.dll"
+        run(cli, "dotnet-probe", assembly, "--tiers", "all", "--verify-host", f'dotnet "{dll}"', "--save-proof", receipt, "--json")
+        recorded = json.loads(receipt.read_bytes())
+        assert recorded["complete"] and recorded["results"][0]["outcome"] == expected, recorded
     broken = root / "invalid.dll"
     broken.write_bytes(b"not an assembly")
     error = subprocess.run(["dotnet", dll, broken], capture_output=True, text=True)
