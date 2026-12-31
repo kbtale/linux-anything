@@ -1,6 +1,7 @@
 pub mod archive;
 mod cache;
 mod causes;
+mod delta;
 pub mod bundles;
 pub mod closure;
 pub mod managed;
@@ -46,6 +47,8 @@ pub enum Action {
         cache_dir: Option<PathBuf>,
         #[arg(long, conflicts_with = "verify", help = "Analyze dependencies from this exact managed path, repeatable")]
         entry: Vec<String>,
+        #[arg(long, conflicts_with = "verify", help = "Compare this inventory with a previous JSON ingest report")]
+        compare_ingest: Option<PathBuf>,
         #[arg(long, value_name = "FILE")]
         verify: Option<PathBuf>,
         #[arg(long, default_value_t = DEFAULT_MAX_FILES)]
@@ -206,6 +209,8 @@ pub struct Provenance {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct IngestReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delta: Option<Value>,
     pub workflows: Vec<workflow::Workflow>,
     pub root_causes: Vec<causes::Cause>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1727,6 +1732,7 @@ pub fn ingest_path(
     let workflows = workflow::analyze(dotnet_closure.as_ref(), &ctx.managed_snapshots, entries)?;
     let root_causes = causes::rank(&ctx.findings, &ctx.incompat, &workflows);
     Ok(IngestReport {
+        delta: None,
         root_causes,
         workflows,
         cache,
@@ -1753,6 +1759,7 @@ impl Action {
                 unpack,
                 cache_dir,
                 entry,
+                compare_ingest,
                 verify,
                 max_files,
                 max_bytes,
@@ -1771,7 +1778,10 @@ impl Action {
                     return Ok(ExitCode::SUCCESS);
                 }
                 let target = path.as_deref().unwrap_or_else(|| Path::new("."));
-                let report = ingest_path(target, unpack.as_deref(), cache_dir.as_deref(), entry, *max_files, *max_bytes)?;
+                let mut report = ingest_path(target, unpack.as_deref(), cache_dir.as_deref(), entry, *max_files, *max_bytes)?;
+                if let Some(path) = compare_ingest {
+                    report.delta = Some(delta::compare(path, &report)?);
+                }
                 if json_output {
                     println!("{}", serde_json::to_string_pretty(&report)?);
                 } else {
@@ -1792,6 +1802,9 @@ impl Action {
                             cl.tier_counts,
                             cl.native_shims.len()
                         );
+                    }
+                    if let Some(delta) = &report.delta {
+                        println!("  Inventory changes: {delta}");
                     }
                     for cause in report.root_causes.iter().take(5) {
                         println!("  {} affects {} workflows and {} artifacts", cause.key, cause.workflows.len(), cause.artifacts.len());

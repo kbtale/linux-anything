@@ -875,3 +875,28 @@ fn workflow_coverage_is_scoped_cycle_safe_and_reports_missing_edges() {
     }
     cli(root.path(), &["ingest", ".", "--entry", "Wrong.dll"], 2);
 }
+
+#[test]
+fn inventory_diff_targets_changed_dependencies_and_separates_removed_scope() {
+    let root = tempfile::tempdir().unwrap();
+    let write = |name: &str, refs: &[&str]| {
+        fs::write(root.path().join(format!("{name}.dll")), build_synthetic_dotnet_dll(&ManagedSpec {
+            name, refs, pinvokes: &[], il_only: true,
+        })).unwrap();
+    };
+    write("Runner", &["Engine"]);
+    write("Engine", &["System.Runtime"]);
+    write("Editor", &["System.Windows.Forms"]);
+    let before = cli(root.path(), &["ingest", ".", "--entry", "Runner.dll"], 0);
+    fs::write(root.path().join("before.json"), serde_json::to_vec(&before).unwrap()).unwrap();
+    let scan = || cli(root.path(), &["ingest", ".", "--entry", "Runner.dll", "--compare-ingest", "before.json"], 0);
+    assert_eq!(scan()["delta"]["recheck_workflows"], json!([]));
+    write("Engine", &["UnresolvedLibrary"]);
+    fs::remove_file(root.path().join("Editor.dll")).unwrap();
+    let after = scan();
+    let delta = &after["delta"];
+    assert_eq!(delta["recheck_workflows"], json!(["Runner.dll"]));
+    assert_eq!(delta["next"]["key"], "unresolved:UnresolvedLibrary");
+    assert!(!delta["removed_scope"].as_array().unwrap().is_empty());
+    assert_eq!(delta["no_longer_detected"], json!([]));
+}
