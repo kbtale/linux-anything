@@ -1,10 +1,10 @@
 use super::native::PeInfo;
 use crate::rules;
 use anyhow::{Context, Result, ensure};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AssemblyRef {
     pub culture: String,
     pub public_key_token: String,
@@ -12,7 +12,7 @@ pub struct AssemblyRef {
     pub version: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct NativeImport {
     pub method: String,
     pub owner_type: String,
@@ -21,7 +21,7 @@ pub struct NativeImport {
     pub rule: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct UiBinding {
     pub source: String,
     pub element: String,
@@ -31,7 +31,7 @@ pub struct UiBinding {
     pub x_class: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct UiTrace {
     pub ui_element: String,
     pub ui_name: Option<String>,
@@ -44,7 +44,7 @@ pub struct UiTrace {
     pub chain: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ManagedResource {
     pub name: String,
     pub kind: String,
@@ -54,20 +54,20 @@ pub struct ManagedResource {
     pub data: Option<Vec<u8>>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ExternalTypeRef {
     pub assembly: String,
     pub full_name: String,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ExternalMemberRef {
     pub assembly: String,
     pub owner_type: String,
     pub member: String,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ManagedInfo {
     pub culture: String,
     pub public_key_token: String,

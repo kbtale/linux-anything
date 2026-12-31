@@ -1,4 +1,5 @@
 pub mod archive;
+mod cache;
 pub mod bundles;
 pub mod closure;
 pub mod managed;
@@ -39,6 +40,8 @@ pub enum Action {
         path: Option<PathBuf>,
         #[arg(long, value_name = "DIR")]
         unpack: Option<PathBuf>,
+        #[arg(long, conflicts_with_all = ["unpack", "verify"], help = "Reuse managed inventory metadata in a trusted directory outside the input")]
+        cache_dir: Option<PathBuf>,
         #[arg(long, value_name = "FILE")]
         verify: Option<PathBuf>,
         #[arg(long, default_value_t = DEFAULT_MAX_FILES)]
@@ -199,6 +202,8 @@ pub struct Provenance {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct IngestReport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache: Option<cache::CacheStats>,
     pub schema_version: u8,
     pub input: String,
     pub strategy: String,
@@ -495,7 +500,10 @@ fn record_managed_findings(
     pending_writes: &mut Staging,
     managed_snapshots: &mut Vec<closure::ManagedSnapshot>,
 ) -> Result<ManagedInfo> {
-    let mut mgd = managed::parse_managed(data, pe, ext)?;
+    let mut mgd = match &mut pending_writes.cache {
+        Some(cache) => cache.analyze(data, pe, ext)?,
+        None => managed::parse_managed(data, pe, ext)?,
+    };
     let mut seen_ref_findings = BTreeSet::new();
     for r in &mgd.references {
         if let Some((rule_id, api)) = closure::classify_managed_reference(&r.name)
@@ -663,6 +671,7 @@ fn inspect_msi<R: Read + Seek>(
 }
 
 struct Staging {
+    cache: Option<cache::Cache>,
     spool: Option<File>,
     entries: Vec<ProvenanceEntry>,
     max_files: usize,
@@ -673,6 +682,7 @@ struct Staging {
 impl Staging {
     fn new(enabled: bool, max_files: usize, remaining: u64) -> Result<Self> {
         Ok(Self {
+            cache: None,
             spool: enabled.then(tempfile::tempfile).transpose()?,
             entries: Vec::new(),
             max_files,
@@ -1574,6 +1584,7 @@ pub fn verify_provenance(path: &Path) -> Result<Value> {
 pub fn ingest_path(
     path: &Path,
     unpack: Option<&Path>,
+    cache_dir: Option<&Path>,
     max_files: usize,
     max_bytes: u64,
 ) -> Result<IngestReport> {
@@ -1597,6 +1608,7 @@ pub fn ingest_path(
         managed_snapshots: Vec::new(),
     };
 
+    ctx.pending.cache = cache_dir.map(|dir| cache::Cache::new(dir, path)).transpose()?;
     if path.is_dir()
         && path
             .extension()
@@ -1692,6 +1704,7 @@ pub fn ingest_path(
     }
     .to_string();
 
+    let cache = ctx.pending.cache.take().map(|c| c.stats);
     let provenance = if let Some(dir) = unpack {
         Some(write_unpacked(
             dir,
@@ -1705,6 +1718,7 @@ pub fn ingest_path(
     let dotnet_closure = closure::build_dotnet_closure(&ctx.managed_snapshots);
 
     Ok(IngestReport {
+        cache,
         schema_version: 1,
         input: path.display().to_string(),
         strategy,
@@ -1726,6 +1740,7 @@ impl Action {
             Self::Ingest {
                 path,
                 unpack,
+                cache_dir,
                 verify,
                 max_files,
                 max_bytes,
@@ -1744,7 +1759,7 @@ impl Action {
                     return Ok(ExitCode::SUCCESS);
                 }
                 let target = path.as_deref().unwrap_or_else(|| Path::new("."));
-                let report = ingest_path(target, unpack.as_deref(), *max_files, *max_bytes)?;
+                let report = ingest_path(target, unpack.as_deref(), cache_dir.as_deref(), *max_files, *max_bytes)?;
                 if json_output {
                     println!("{}", serde_json::to_string_pretty(&report)?);
                 } else {
@@ -1864,7 +1879,7 @@ impl Action {
                 max_files,
                 max_bytes,
             } => {
-                let report = ingest_path(path, None, *max_files, *max_bytes)?;
+                let report = ingest_path(path, None, None, *max_files, *max_bytes)?;
                 let cl = report
                     .dotnet_closure
                     .unwrap_or_else(closure::empty_closure);

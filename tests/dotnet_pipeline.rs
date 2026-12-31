@@ -815,3 +815,30 @@ fn sibling_resolution_is_independent_of_plugin_directory_order() {
     let result = cli(root.path(), &["dotnet-probe", ".", "--tiers", "all"], 0);
     assert!(result["closure"]["assemblies"][0]["resolution_issues"][0].as_str().unwrap().contains("ambiguous"));
 }
+
+#[test]
+fn cache_preserves_findings_and_invalidates_corrupt_and_changed_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let app = root.path().join("app");
+    fs::create_dir(&app).unwrap();
+    let emit = |name: &str| fs::write(app.join("Client.dll"), build_synthetic_dotnet_dll(&ManagedSpec {
+        name, refs: &["System.Windows.Forms"], pinvokes: &[], il_only: true,
+    })).unwrap();
+    emit("Client");
+    let scan = || cli(root.path(), &["ingest", "app", "--cache-dir", "cache"], 0);
+    let mut cold = scan();
+    let mut warm = scan();
+    assert_eq!(cold["cache"]["misses"], 1);
+    assert_eq!(warm["cache"]["hits"], 1);
+    cold.as_object_mut().unwrap().remove("cache");
+    warm.as_object_mut().unwrap().remove("cache");
+    assert_eq!(cold, warm);
+    let entry = walkdir::WalkDir::new(root.path().join("cache")).into_iter().flatten().find(|e| e.file_type().is_file()).unwrap();
+    fs::write(entry.path(), "corrupted").unwrap();
+    assert_eq!(scan()["cache"]["misses"], 1);
+    emit("Other");
+    let changed = scan();
+    assert_eq!(changed["cache"]["misses"], 1);
+    assert_eq!(changed["dotnet_closure"]["assemblies"][0]["assembly_name"], "Other");
+    cli(root.path(), &["ingest", "app", "--cache-dir", "app/inventory"], 2);
+}
