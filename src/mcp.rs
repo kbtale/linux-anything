@@ -106,6 +106,7 @@ fn tools(execute: bool) -> Vec<Tool> {
                     "min-loaded",
                     "save-proof",
                     "emit-host",
+                    "tfm",
                     "max-files",
                     "max-bytes",
                 ]

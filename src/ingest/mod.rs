@@ -120,6 +120,8 @@ pub enum Action {
             help = "Scaffold a standalone CoreCLR AssemblyLoadContext probe host project in DIR"
         )]
         emit_host: Option<PathBuf>,
+        #[arg(long, requires = "emit_host", help = "Target framework for the generated host, e.g. net10.0")]
+        tfm: Option<String>,
         #[arg(long, default_value_t = DEFAULT_MAX_FILES)]
         max_files: usize,
         #[arg(long, default_value_t = DEFAULT_MAX_BYTES)]
@@ -1835,6 +1837,7 @@ impl Action {
                 min_loaded,
                 save_proof,
                 emit_host,
+                tfm,
                 max_files,
                 max_bytes,
             } => {
@@ -1844,7 +1847,10 @@ impl Action {
                     .unwrap_or_else(closure::empty_closure);
                 let selected = closure::select_probe_assemblies(&cl, tiers);
                 let emitted_host = match emit_host.as_deref() {
-                    Some(dir) => Some(closure::emit_coreclr_probe_host(dir)?),
+                    Some(dir) => {
+                        let target = closure::probe_target(path, &selected, tfm.as_deref())?;
+                        Some(closure::emit_coreclr_probe_host(dir, &target)?)
+                    }
                     None => None,
                 };
                 let verification = match verify_host.as_deref() {
