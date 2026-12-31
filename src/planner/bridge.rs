@@ -25,6 +25,9 @@ fn csharp_resolver_source(task_id: &str, shims: &[NativeDllShimSpec]) -> String 
     let mut entries_src = String::new();
     let mut added: BTreeMap<String, (String, Vec<String>)> = BTreeMap::new();
     for s in shims {
+        if crate::ingest::closure::import_platform(&s.library) != "windows" {
+            continue;
+        }
         let stem = s.library.trim_end_matches(".dll");
         let linux_lib = match s.category.as_str() {
             "graphics" if stem == "d3d11" => "libdxvk_d3d11.so".to_string(),
@@ -48,10 +51,7 @@ fn csharp_resolver_source(task_id: &str, shims: &[NativeDllShimSpec]) -> String 
             added.insert("rlm.dll".into(), ("librlm.so".into(), vec![]));
         }
     }
-    for (win_dll, (linux_so, eps)) in &added {
-        if !eps.is_empty() {
-            entries_src.push_str(&format!("        // Entry points: {}\n", eps.join(", ")));
-        }
+    for (win_dll, (linux_so, _)) in &added {
         let stem = win_dll.trim_end_matches(".dll");
         entries_src.push_str(&format!(
             "        [\"{win_dll}\"] = new[] {{ \"{linux_so}\", \"lib{stem}.so\" }},\n"
@@ -106,7 +106,7 @@ public static class LinuxDllImportResolver
 
     private static IntPtr TryLoadCandidates(string[] candidates, Assembly assembly, DllImportSearchPath? searchPath)
     {{
-        string? shimDir = Environment.GetEnvironmentVariable("LA_SHIM_LIB_DIR");
+        string? shimDir = Environment.GetEnvironmentVariable("LA_SHIM_DIR") ?? Environment.GetEnvironmentVariable("LA_SHIM_LIB_DIR");
         string? vendorDir = Environment.GetEnvironmentVariable("LA_VENDOR_LIB_DIR");
         foreach (var candidate in candidates)
         {{

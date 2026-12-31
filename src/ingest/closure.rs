@@ -34,6 +34,8 @@ pub struct AssemblyClosureEntry {
     pub internal_dependencies: Vec<String>,
     pub missing_dependencies: Vec<String>,
     pub pinvoke_libraries: Vec<String>,
+    #[serde(default)]
+    pub platform_imports: BTreeMap<String, String>,
     pub ui_frameworks: Vec<String>,
     pub graphics_frameworks: Vec<String>,
     pub licensing_libraries: Vec<String>,
@@ -117,6 +119,30 @@ pub fn classify_managed_reference(asm_name: &str) -> Option<(&'static str, &'sta
         return Some(("win.plugin_host", "Playnite.SDK"));
     }
     None
+}
+
+pub fn import_platform(lib: &str) -> &'static str {
+    let name = lib.trim().to_ascii_lowercase();
+    let stem = name.strip_suffix(".dll").unwrap_or(&name);
+    if matches!(stem, "" | "." | "..") {
+        return "invalid";
+    }
+    if stem.ends_with(".dylib") || stem.contains(".framework/") || stem.ends_with(".framework") {
+        return "macos";
+    }
+    if stem.ends_with(".so") || stem.contains(".so.") {
+        return "linux";
+    }
+    if !stem.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b)) {
+        return "unknown";
+    }
+    if name.ends_with(".dll") || crate::rules::lookup(&format!("{stem}.dll")).is_some()
+        || matches!(stem, "kernel32" | "user32" | "gdi32" | "advapi32" | "d3d11" | "dxgi" | "ntdll" | "ole32")
+    {
+        "windows"
+    } else {
+        "unknown"
+    }
 }
 
 pub fn classify_native_dll(lib: &str) -> (String, &'static str, String, Option<String>) {
@@ -295,6 +321,7 @@ pub fn build_dotnet_closure(snapshots: &[ManagedSnapshot]) -> Option<DotnetClosu
         let mut plugin_apis = BTreeSet::new();
         let mut lic_libs = BTreeSet::new();
         let mut pinvoke_libs = BTreeSet::new();
+        let mut platform_imports = BTreeMap::new();
         let mut reasons = Vec::new();
 
         for r in &m.references {
@@ -359,6 +386,11 @@ pub fn build_dotnet_closure(snapshots: &[ManagedSnapshot]) -> Option<DotnetClosu
         total_pinvokes += m.native_imports.len();
         total_ui_traces += m.ui_traces.len();
         for imp in &m.native_imports {
+            let platform = import_platform(&imp.library);
+            platform_imports.insert(imp.library.clone(), platform.into());
+            if platform != "windows" {
+                continue;
+            }
             let (canon, category, target, rule) = classify_native_dll(&imp.library);
             pinvoke_libs.insert(canon.clone());
             if category == "licensing" {
@@ -459,6 +491,7 @@ pub fn build_dotnet_closure(snapshots: &[ManagedSnapshot]) -> Option<DotnetClosu
             reasons,
             internal_dependencies: internal_deps.into_iter().collect(),
             missing_dependencies: missing_deps.into_iter().collect(),
+            platform_imports,
             pinvoke_libraries: pinvoke_libs.into_iter().collect(),
             ui_frameworks: ui_fws.into_iter().collect(),
             graphics_frameworks: gfx_fws.into_iter().collect(),
@@ -694,7 +727,7 @@ if (args.Length < 1)
 }
 
 var asmPath = Path.GetFullPath(args[0]);
-var shimDir = Environment.GetEnvironmentVariable("LA_SHIM_DIR");
+var shimDir = Environment.GetEnvironmentVariable("LA_SHIM_DIR") ?? Environment.GetEnvironmentVariable("LA_SHIM_LIB_DIR");
 var missingAssemblies = new SortedSet<string>(StringComparer.Ordinal);
 var missingTypes = new SortedSet<string>(StringComparer.Ordinal);
 var missingPinvokes = new SortedSet<string>(StringComparer.Ordinal);

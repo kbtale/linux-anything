@@ -724,6 +724,9 @@ pub fn is_versioned_lib(stem: &str, prefix: &str) -> bool {
 }
 
 fn rule_for_pinvoke(lib: &str, entry: &str) -> Option<String> {
+    if super::closure::import_platform(lib) != "windows" {
+        return None;
+    }
     if let Some(r) = rules::lookup(entry) {
         return Some(r.id.to_string());
     }
