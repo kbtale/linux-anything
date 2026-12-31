@@ -31,6 +31,14 @@ pub struct AssemblyClosureEntry {
     pub requires_32bit: bool,
     pub tier: String,
     pub reasons: Vec<String>,
+    #[serde(default)]
+    pub culture: String,
+    #[serde(default)]
+    pub public_key_token: String,
+    #[serde(default)]
+    pub dependency_paths: Vec<String>,
+    #[serde(default)]
+    pub resolution_issues: Vec<String>,
     pub internal_dependencies: Vec<String>,
     pub missing_dependencies: Vec<String>,
     pub pinvoke_libraries: Vec<String>,
@@ -278,6 +286,56 @@ fn tier_rank(tier: &str) -> u8 {
     }
 }
 
+fn resolve_dependencies(snapshots: &[ManagedSnapshot], entries: &mut [AssemblyClosureEntry]) {
+    let mut index: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (id, item) in entries.iter().enumerate() {
+        index.entry(item.assembly_name.to_ascii_lowercase()).or_default().push(id);
+    }
+    let mut edges = vec![BTreeSet::new(); entries.len()];
+    for (id, snap) in snapshots.iter().enumerate() {
+        for reference in &snap.info.references {
+            let Some(ids) = index.get(&reference.name.to_ascii_lowercase()) else { continue };
+            let candidates: Vec<_> = ids.iter().copied().filter(|&i| {
+                let e = &entries[i];
+                e.assembly_version == reference.version
+                    && e.culture.eq_ignore_ascii_case(&reference.culture)
+                    && e.public_key_token == reference.public_key_token
+            }).collect();
+            let siblings: Vec<_> = candidates.iter().copied().filter(|&i| {
+                let parent = |i:usize| entries[i].path.rsplit_once(['!', '/', '\\']).map(|pair| pair.0);
+                parent(i) == parent(id)
+            }).collect();
+            let chosen = if siblings.is_empty() { &candidates } else { &siblings };
+            if let [target] = chosen.as_slice() {
+                edges[id].insert(*target);
+            } else {
+                let reason = if chosen.is_empty() { "identity mismatch" } else { "ambiguous" };
+                entries[id].resolution_issues.push(format!("{reason}: {} {}", reference.name, reference.version));
+            }
+        }
+    }
+    for id in 0..entries.len() {
+        let mut paths: Vec<_> = edges[id].iter().map(|&i|entries[i].path.clone()).collect();
+        paths.sort();
+        entries[id].dependency_paths = paths;
+        let mut queue = VecDeque::from([id]);
+        let mut seen = BTreeSet::from([id]);
+        let mut blockers = BTreeSet::new();
+        while let Some(cur) = queue.pop_front() {
+            for &dep in &edges[cur] {
+                if seen.insert(dep) {
+                    let target = &entries[dep];
+                    if tier_rank(&target.tier) > tier_rank(&entries[id].tier) {
+                        blockers.insert(format!("{} ({})", target.assembly_name, target.tier));
+                    }
+                    queue.push_back(dep);
+                }
+            }
+        }
+        entries[id].transitive_blockers = blockers.into_iter().collect();
+    }
+}
+
 pub fn build_dotnet_closure(snapshots: &[ManagedSnapshot]) -> Option<DotnetClosureReport> {
     if snapshots.is_empty() {
         return None;
@@ -489,6 +547,10 @@ pub fn build_dotnet_closure(snapshots: &[ManagedSnapshot]) -> Option<DotnetClosu
             requires_32bit: m.requires_32bit,
             tier: tier.to_string(),
             reasons,
+            culture: m.culture.clone(),
+            public_key_token: m.public_key_token.clone(),
+            dependency_paths: Vec::new(),
+            resolution_issues: Vec::new(),
             internal_dependencies: internal_deps.into_iter().collect(),
             missing_dependencies: missing_deps.into_iter().collect(),
             platform_imports,
@@ -503,46 +565,7 @@ pub fn build_dotnet_closure(snapshots: &[ManagedSnapshot]) -> Option<DotnetClosu
         });
     }
 
-    // Build lookup by lowercase assembly name to compute transitive blockers.
-    let mut name_to_tier: BTreeMap<String, (String, String)> = BTreeMap::new();
-    let mut adj: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for e in &entries {
-        let key = e.assembly_name.to_ascii_lowercase();
-        name_to_tier.insert(key.clone(), (e.assembly_name.clone(), e.tier.clone()));
-        adj.insert(
-            key,
-            e.internal_dependencies
-                .iter()
-                .map(|d| d.to_ascii_lowercase())
-                .collect(),
-        );
-    }
-
-    for e in &mut entries {
-        let own_key = e.assembly_name.to_ascii_lowercase();
-        let own_rank = tier_rank(&e.tier);
-        let mut seen = BTreeSet::new();
-        seen.insert(own_key.clone());
-        let mut queue = VecDeque::new();
-        queue.push_back(own_key);
-        let mut blockers = BTreeSet::new();
-        while let Some(cur) = queue.pop_front() {
-            if let Some(deps) = adj.get(&cur) {
-                for dep in deps {
-                    if !seen.insert(dep.clone()) {
-                        continue;
-                    }
-                    if let Some((dep_name, dep_tier)) = name_to_tier.get(dep)
-                        && tier_rank(dep_tier) > own_rank
-                    {
-                        blockers.insert(format!("{dep_name} ({dep_tier})"));
-                    }
-                    queue.push_back(dep.clone());
-                }
-            }
-        }
-        e.transitive_blockers = blockers.into_iter().collect();
-    }
+    resolve_dependencies(snapshots, &mut entries);
 
     entries.sort_by(|a, b| a.assembly_name.cmp(&b.assembly_name).then(a.path.cmp(&b.path)));
 

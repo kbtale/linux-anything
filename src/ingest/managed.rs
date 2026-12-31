@@ -6,6 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AssemblyRef {
+    pub culture: String,
+    pub public_key_token: String,
     pub name: String,
     pub version: String,
 }
@@ -67,6 +69,8 @@ pub struct ExternalMemberRef {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ManagedInfo {
+    pub culture: String,
+    pub public_key_token: String,
     pub assembly_name: String,
     pub assembly_version: String,
     pub runtime_version: String,
@@ -1044,6 +1048,20 @@ pub fn parse_managed(data: &[u8], pe: &PeInfo, ext: &str) -> Result<ManagedInfo>
         }
     }
 
+    let token = |index: usize, full: bool| -> Result<String> {
+        use sha1::{Digest, Sha1};
+        let key = read_blob_slice(blob_heap, index).context("invalid assembly key index")?;
+        if key.is_empty() {
+            return Ok(String::new());
+        }
+        if full {
+            let hash = Sha1::digest(key);
+            return Ok(hash[12..].iter().rev().map(|b| format!("{b:02x}")).collect());
+        }
+        Ok(key.iter().map(|b| format!("{b:02x}")).collect())
+    };
+    let mut public_key_token = String::new();
+    let mut culture = String::new();
     let mut assembly_name = String::new();
     let mut assembly_version = String::new();
     if rows[0x20] > 0 {
@@ -1052,6 +1070,8 @@ pub fn parse_managed(data: &[u8], pe: &PeInfo, ext: &str) -> Result<ManagedInfo>
         let min = u16_le(tbl_stream, p + 6)?;
         let bld = u16_le(tbl_stream, p + 8)?;
         let rev = u16_le(tbl_stream, p + 10)?;
+        public_key_token = token(read_idx(tbl_stream, p + 16, blob_w)? as usize, true)?;
+        culture = cstr(strings_heap, read_idx(tbl_stream, p + 16 + blob_w + str_w, str_w)? as usize);
         assembly_version = format!("{maj}.{min}.{bld}.{rev}");
         assembly_name = cstr(
             strings_heap,
@@ -1072,6 +1092,8 @@ pub fn parse_managed(data: &[u8], pe: &PeInfo, ext: &str) -> Result<ManagedInfo>
             read_idx(tbl_stream, p + 12 + blob_w, str_w)? as usize,
         );
         references.push(AssemblyRef {
+            culture: cstr(strings_heap, read_idx(tbl_stream, p + 12 + blob_w + str_w, str_w)? as usize),
+            public_key_token: token(read_idx(tbl_stream, p + 12, blob_w)? as usize, u32_le(tbl_stream, p + 8)? & 1 != 0)?,
             name,
             version: format!("{maj}.{min}.{bld}.{rev}"),
         });
@@ -1521,6 +1543,8 @@ pub fn parse_managed(data: &[u8], pe: &PeInfo, ext: &str) -> Result<ManagedInfo>
     };
 
     Ok(ManagedInfo {
+        culture,
+        public_key_token,
         assembly_name,
         assembly_version,
         runtime_version: if runtime_version.is_empty() {
