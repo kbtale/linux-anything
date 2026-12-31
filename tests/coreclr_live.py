@@ -26,6 +26,18 @@ with tempfile.TemporaryDirectory() as temp:
     report = json.loads(result.stdout)
     assert result.returncode == 0 and report["outcome"] == "internal-only", report
     assert report["loaded_types"] > 0 and report["missing_assemblies"] == [], report
+    copies = root / "assemblies"
+    copies.mkdir()
+    (host / "Embedded.xml").write_text("<sample/>")
+    project = host / "CoreClrProbe.csproj"
+    project.write_text(project.read_text().replace("</Project>", '<ItemGroup><EmbeddedResource Include="Embedded.xml" LogicalName="ILLink.Substitutions.xml" /></ItemGroup></Project>'))
+    run("dotnet", "build", host, "--nologo", "-p:NuGetAudit=false")
+    for name in ["first", "second"]:
+        (copies / f"{name}.dll").write_bytes(dll.read_bytes())
+    out = root / "unpack"
+    run(cli, "ingest", copies, "--unpack", out, "--json")
+    resources = list(out.rglob("ILLink.Substitutions.xml"))
+    assert len(resources) == 2 and all(path.read_bytes() == b"<sample/>" for path in resources)
     broken = root / "invalid.dll"
     broken.write_bytes(b"not an assembly")
     error = subprocess.run(["dotnet", dll, broken], capture_output=True, text=True)

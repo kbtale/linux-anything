@@ -1108,6 +1108,8 @@ fn decode_string_pool(pool: &[u8], data: &[u8]) -> Result<(Vec<String>, usize)> 
     Ok((strings, ref_size))
 }
 
+mod layout;
+
 fn column_width(ty: u16, ref_size: usize) -> usize {
     if ty & 0x0800 != 0 {
         ref_size
@@ -1480,6 +1482,7 @@ pub fn parse_msi_reader<R: Read + Seek>(
                     | "_Columns"
                     | "Property"
                     | "File"
+                    | "Directory"
                     | "Component"
                     | "CustomAction"
                     | "Binary"
@@ -1621,37 +1624,7 @@ pub fn parse_msi_reader<R: Read + Seek>(
         extract_first_str("CustomAction", &mut custom_actions);
         extract_first_str("Binary", &mut binaries);
 
-        if let (Some(file_raw), Some(cols)) = (raw_tables.get("File"), col_sizes.get("File")) {
-            let row_size: usize = cols.iter().map(|(_, s)| *s).sum();
-            let mut key_off = None;
-            let mut name_off = None;
-            let mut acc = 0usize;
-            for (cname, csize) in cols {
-                if cname == "File" && *csize == ref_size {
-                    key_off = Some(acc);
-                } else if cname == "FileName" && *csize == ref_size {
-                    name_off = Some(acc);
-                }
-                acc += *csize;
-            }
-            if row_size > 0
-                && file_raw.len().is_multiple_of(row_size)
-                && let (Some(ko), Some(no)) = (key_off, name_off)
-            {
-                let rows = file_raw.len() / row_size;
-                for r in 0..rows {
-                    if let (Some(key), Some(raw_fname)) = (
-                        read_str_ref(file_raw, ko * rows + r * ref_size, ref_size, &pool),
-                        read_str_ref(file_raw, no * rows + r * ref_size, ref_size, &pool),
-                    ) {
-                        let long_name = raw_fname.rsplit('|').next().unwrap_or(&raw_fname);
-                        if !key.is_empty() && !long_name.is_empty() {
-                            file_map.insert(key, long_name.to_string());
-                        }
-                    }
-                }
-            }
-        }
+        file_map = layout::files(&raw_tables, &col_sizes, ref_size, &pool)?;
     }
 
     let mut embedded_cabs = Vec::with_capacity(pending_cabs.len());

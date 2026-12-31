@@ -574,12 +574,13 @@ fn record_managed_findings(
             sha256: None,
         });
     }
-    for res in &mut mgd.resources {
+    let owner = digest(display_rel.as_bytes());
+    for (index, res) in mgd.resources.iter_mut().enumerate() {
         if let Some(ref raw_res) = res.data {
             let clean_name = archive::safe_rel_path(&res.name.replace('!', "/"))
                 .unwrap_or_else(|_| "resource.bin".into());
             pending_writes.push(PendingWrite {
-                rel: format!("extracted/{clean_name}"),
+                rel: format!("resources/{owner}/{index}/{clean_name}"),
                 origin: format!("{display_rel}!{}", res.name),
                 kind: res.kind.clone(),
                 data: raw_res.clone(),
