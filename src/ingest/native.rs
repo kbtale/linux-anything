@@ -820,7 +820,6 @@ pub struct MsiExtractedFile {
 #[derive(Debug, Clone)]
 pub struct MsiCabinetOutcome {
     pub info: MsiInfo,
-    pub extracted: Vec<MsiExtractedFile>,
     pub opaque: Vec<OpaqueItem>,
 }
 
@@ -1139,7 +1138,7 @@ fn unpack_cab_stream<R: Read + Seek>(
     max_files: usize,
     max_bytes: u64,
     strict_limits: bool,
-    extracted: &mut Vec<MsiExtractedFile>,
+    emit: &mut dyn FnMut(MsiExtractedFile) -> Result<()>,
     opaque: &mut Vec<OpaqueItem>,
     used_names: &mut BTreeSet<String>,
     total_files: &mut usize,
@@ -1266,12 +1265,12 @@ fn unpack_cab_stream<R: Read + Seek>(
                 .checked_add(data.len() as u64)
                 .context("MSI CAB extracted size overflow")?;
             cab_meta.files.push(final_name.clone());
-            extracted.push(MsiExtractedFile {
+            emit(MsiExtractedFile {
                 cab_name: cab_meta.name.clone(),
                 cab_entry: raw_name,
                 path: final_name,
                 data,
-            });
+            })?;
         }
     }
     Ok(())
@@ -1282,6 +1281,7 @@ pub fn parse_msi_reader<R: Read + Seek>(
     max_files: usize,
     max_bytes: u64,
     strict_limits: bool,
+    emit: &mut dyn FnMut(MsiExtractedFile) -> Result<()>,
 ) -> Result<MsiCabinetOutcome> {
     let file_len = reader.seek(SeekFrom::End(0))?;
     ensure!(file_len >= 512, "expected OLE2/CFBF MSI file");
@@ -1612,7 +1612,6 @@ pub fn parse_msi_reader<R: Read + Seek>(
     }
 
     let mut embedded_cabs = Vec::with_capacity(pending_cabs.len());
-    let mut extracted = Vec::new();
     let mut opaque = Vec::new();
     let mut used_names = BTreeSet::new();
     let mut total_files = 0usize;
@@ -1640,7 +1639,7 @@ pub fn parse_msi_reader<R: Read + Seek>(
                 max_files,
                 max_bytes,
                 strict_limits,
-                &mut extracted,
+                emit,
                 &mut opaque,
                 &mut used_names,
                 &mut total_files,
@@ -1656,7 +1655,7 @@ pub fn parse_msi_reader<R: Read + Seek>(
                 max_files,
                 max_bytes,
                 strict_limits,
-                &mut extracted,
+                emit,
                 &mut opaque,
                 &mut used_names,
                 &mut total_files,
@@ -1679,14 +1678,13 @@ pub fn parse_msi_reader<R: Read + Seek>(
             embedded_cabs,
             file_map,
         },
-        extracted,
         opaque,
     })
 }
 
 pub fn parse_msi(data: &[u8]) -> Result<MsiInfo> {
     let mut cur = Cursor::new(data);
-    Ok(parse_msi_reader(&mut cur, super::DEFAULT_MAX_FILES, super::DEFAULT_MAX_BYTES, false)?.info)
+    Ok(parse_msi_reader(&mut cur, super::DEFAULT_MAX_FILES, super::DEFAULT_MAX_BYTES, false, &mut |_| Ok(()))?.info)
 }
 
 #[derive(Debug, Clone, Serialize)]
