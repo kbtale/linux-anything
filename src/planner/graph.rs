@@ -706,8 +706,14 @@ fn enforce_coreclr_proof(task: &Task) -> Result<()> {
     let proof: crate::ingest::closure::CoreClrVerification =
         serde_json::from_slice(&raw).context("parse CoreCLR verification receipt")?;
     ensure!(
-        proof.schema_version == 1,
-        "CoreCLR verification receipt must have schema_version 1"
+        proof.schema_version == 2 &&
+        proof.complete &&
+        proof.total_tested == proof.results.len() &&
+        proof.loaded_count == proof.total_tested &&
+        proof.loaded_count >= proof.min_loaded &&
+        proof.missing_assemblies.is_empty() && proof.missing_types.is_empty() && proof.missing_pinvokes.is_empty() &&
+        crate::ingest::closure::complete_evidence(&proof.results),
+        "incomplete CoreCLR verification receipt, regenerate with the v2 probe host"
     );
     ensure!(
         proof.passed && proof.loaded_count >= task.min_assemblies_loaded,
@@ -726,6 +732,7 @@ fn enforce_coreclr_proof(task: &Task) -> Result<()> {
     );
     let canon_dir = dir.canonicalize().context("canonicalize assemblies_dir")?;
     let mut passing_in_dir = 0usize;
+    let mut seen = Set::new();
     for rec in &proof.results {
         let candidate = Path::new(&rec.path);
         let rec_path = if candidate.is_file() {
@@ -746,6 +753,7 @@ fn enforce_coreclr_proof(task: &Task) -> Result<()> {
             dir_raw
         );
         let canon_rec = rec_path.canonicalize().context("canonicalize assembly path")?;
+        ensure!(seen.insert(canon_rec.clone()), "duplicate CoreCLR verification entry");
         ensure!(
             canon_rec.starts_with(&canon_dir),
             "CoreCLR verification receipt entry '{}' is outside assemblies_dir '{}'",
@@ -761,6 +769,17 @@ fn enforce_coreclr_proof(task: &Task) -> Result<()> {
         if rec.ok {
             passing_in_dir += 1;
         }
+    }
+    let inventory = crate::ingest::ingest_path(
+        dir, None, None, &[], crate::ingest::DEFAULT_MAX_FILES, crate::ingest::DEFAULT_MAX_BYTES,
+    )?;
+    let closure = inventory.dotnet_closure.context("no managed assemblies in scope")?;
+    for required in crate::ingest::closure::select_probe_assemblies(&closure, "tier1-2") {
+        let path = dir.join(&required.path);
+        ensure!(
+            path.is_file() && seen.contains(&path.canonicalize()?),
+            "missing required CoreCLR assembly {} in verification receipt", required.path
+        );
     }
     ensure!(
         passing_in_dir >= task.min_assemblies_loaded,

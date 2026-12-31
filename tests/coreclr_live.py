@@ -38,6 +38,10 @@ with tempfile.TemporaryDirectory() as temp:
     run(cli, "ingest", copies, "--unpack", out, "--json")
     resources = list(out.rglob("ILLink.Substitutions.xml"))
     assert len(resources) == 2 and all(path.read_bytes() == b"<sample/>" for path in resources)
+    receipt = root / "receipt.json"
+    run(cli, "dotnet-probe", dll, "--tiers", "all", "--verify-host", f'dotnet "{dll}"', "--save-proof", receipt, "--json")
+    proof = json.loads(receipt.read_bytes())
+    assert proof["complete"] and proof["results"][0]["attestation"]["runtime"], proof
     broken = root / "invalid.dll"
     broken.write_bytes(b"not an assembly")
     error = subprocess.run(["dotnet", dll, broken], capture_output=True, text=True)
