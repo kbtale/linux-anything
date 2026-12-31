@@ -1,6 +1,6 @@
 [package]
 name = "linux-anything"
-version = "0.19.4"
+version = "0.20.0"
 edition = "2024"
 description = "Analyze OS dependencies and verify native Linux migrations against recorded Windows and macOS behavior"
 license = "GPL-3.0-only"

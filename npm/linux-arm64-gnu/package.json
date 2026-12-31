@@ -1,6 +1,6 @@
 {
   "name": "@linux-anything/linux-arm64-gnu",
-  "version": "0.19.4",
+  "version": "0.20.0",
   "description": "Prebuilt linux-anything binary for Linux arm64 (glibc)",
   "license": "GPL-3.0-only",
   "repository": {
