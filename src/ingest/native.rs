@@ -1109,6 +1109,7 @@ fn decode_string_pool(pool: &[u8], data: &[u8]) -> Result<(Vec<String>, usize)> 
 }
 
 mod layout;
+mod cabinet;
 
 fn column_width(ty: u16, ref_size: usize) -> usize {
     if ty & 0x0800 != 0 {
@@ -1144,7 +1145,7 @@ fn unpack_cab_stream<R: Read + Seek>(
     total_files: &mut usize,
     total_bytes: &mut u64,
 ) -> Result<()> {
-    let mut cabinet = match cab::Cabinet::new(cab_reader) {
+    let (mut cabinet, folders) = match cabinet::open(cab_reader) {
         Ok(c) => c,
         Err(err) => {
             opaque.push(OpaqueItem {
@@ -1160,18 +1161,10 @@ fn unpack_cab_stream<R: Read + Seek>(
         }
     };
 
-    let mut cab_entries: Vec<(String, u64)> = Vec::new();
-    let mut declared_total = 0u64;
-    for folder in cabinet.folder_entries() {
-        for file in folder.file_entries() {
-            let name = file.name().to_string();
-            let size = u64::from(file.uncompressed_size());
-            declared_total = declared_total.saturating_add(size);
-            cab_entries.push((name, size));
-        }
-    }
+    let declared_total = folders.iter().flat_map(|f| &f.members)
+        .fold(0u64, |sum, member| sum.saturating_add(member.size));
 
-    if cab_entries.is_empty() {
+    if folders.is_empty() {
         opaque.push(OpaqueItem {
             path: cab_meta.name.clone(),
             kind: "msi-cab".into(),
@@ -1192,103 +1185,94 @@ fn unpack_cab_stream<R: Read + Seek>(
         );
     }
 
-    for (raw_name, declared_size) in cab_entries {
-        let safe_raw = safe_rel_path(&raw_name)?;
-        let mapped_raw = file_map.get(&raw_name).map(String::as_str).unwrap_or(&safe_raw);
-        let mapped_safe = safe_rel_path(mapped_raw)?;
-        let final_name = if used_names.insert(mapped_safe.to_ascii_lowercase()) {
-            mapped_safe.clone()
-        } else {
-            let alt = format!("{}_{}", safe_raw.replace('/', "_"), mapped_safe);
-            let alt_safe = safe_rel_path(&alt)?;
-            used_names.insert(alt_safe.to_ascii_lowercase());
-            alt_safe
-        };
+    for folder in folders {
+        let mut reader = cabinet.read_file(&folder.stream)?;
+        let mut position = 0;
+        for member in folder.members {
+            let raw_name = member.name;
+            let declared_size = member.size;
+            let safe_raw = safe_rel_path(&raw_name)?;
+            let mapped_raw = file_map.get(&raw_name).map(String::as_str).unwrap_or(&safe_raw);
+            let mapped_safe = safe_rel_path(mapped_raw)?;
+            let final_name = if used_names.insert(mapped_safe.to_ascii_lowercase()) {
+                mapped_safe.clone()
+            } else {
+                let alt = format!("{}_{}", safe_raw.replace('/', "_"), mapped_safe);
+                let alt_safe = safe_rel_path(&alt)?;
+                used_names.insert(alt_safe.to_ascii_lowercase());
+                alt_safe
+            };
 
-        if *total_files >= max_files {
-            if strict_limits {
-                bail!("MSI CAB extracted file count exceeds --max-files ({max_files})");
-            }
-            opaque.push(OpaqueItem {
-                path: format!("{}!{final_name}", cab_meta.name),
-                kind: "msi-cab-truncated".into(),
-                reason: format!(
-                    "MSI CAB entry skipped because extracted file count reached --max-files ({max_files}); re-run with a higher --max-files to inspect"
-                ),
-                size: declared_size,
-                sha256: None,
-            });
-            continue;
-        }
-
-        let remaining = max_bytes.saturating_sub(*total_bytes);
-        if declared_size > remaining || declared_size > max_bytes {
-            if strict_limits {
-                bail!(
-                    "MSI CAB entry {final_name} ({declared_size} bytes) exceeds --max-bytes ({max_bytes})"
-                );
-            }
-            opaque.push(OpaqueItem {
-                path: format!("{}!{final_name}", cab_meta.name),
-                kind: "msi-cab-oversized".into(),
-                reason: format!(
-                    "MSI CAB entry size ({declared_size} bytes) exceeds remaining --max-bytes ({max_bytes}); re-run with --max-bytes {} to inspect or unpack",
-                    total_bytes.saturating_add(declared_size)
-                ),
-                size: declared_size,
-                sha256: None,
-            });
-            continue;
-        }
-
-        let mut reader = match cabinet.read_file(&raw_name) {
-            Ok(r) => r,
-            Err(err) => {
+            if *total_files >= max_files {
+                if strict_limits {
+                    bail!("MSI CAB extracted file count exceeds --max-files ({max_files})");
+                }
                 opaque.push(OpaqueItem {
                     path: format!("{}!{final_name}", cab_meta.name),
-                    kind: "msi-cab".into(),
+                    kind: "msi-cab-truncated".into(),
                     reason: format!(
-                        "failed to decompress MSI CAB entry {raw_name} ({err}); extract externally with msiextract or 7z"
+                        "MSI CAB entry skipped because extracted file count reached --max-files ({max_files}); re-run with a higher --max-files to inspect"
                     ),
                     size: declared_size,
                     sha256: None,
                 });
                 continue;
             }
-        };
-        let mut data = Vec::with_capacity(usize::try_from(declared_size.min(1024 * 1024)).unwrap_or(0));
-        let limit = remaining.saturating_add(1);
-        (&mut reader)
-            .take(limit)
-            .read_to_end(&mut data)
-            .with_context(|| format!("read MSI CAB entry {raw_name}"))?;
-        if data.len() as u64 > remaining {
-            if strict_limits {
-                bail!("MSI CAB extracted bytes exceed --max-bytes ({max_bytes})");
-            }
-            opaque.push(OpaqueItem {
-                path: format!("{}!{final_name}", cab_meta.name),
-                kind: "msi-cab-oversized".into(),
-                reason: format!(
-                    "MSI CAB entry exceeded remaining --max-bytes ({max_bytes}); re-run with a higher --max-bytes to inspect or unpack"
-                ),
-                size: declared_size,
-                sha256: None,
-            });
-            continue;
-        }
 
-        *total_files += 1;
-        *total_bytes = total_bytes
-            .checked_add(data.len() as u64)
-            .context("MSI CAB extracted size overflow")?;
-        cab_meta.files.push(final_name.clone());
-        extracted.push(MsiExtractedFile {
-            cab_name: cab_meta.name.clone(),
-            cab_entry: raw_name,
-            path: final_name,
-            data,
-        });
+            let remaining = max_bytes.saturating_sub(*total_bytes);
+            if declared_size > remaining || declared_size > max_bytes {
+                if strict_limits {
+                    bail!(
+                        "MSI CAB entry {final_name} ({declared_size} bytes) exceeds --max-bytes ({max_bytes})"
+                    );
+                }
+                opaque.push(OpaqueItem {
+                    path: format!("{}!{final_name}", cab_meta.name),
+                    kind: "msi-cab-oversized".into(),
+                    reason: format!(
+                        "MSI CAB entry size ({declared_size} bytes) exceeds remaining --max-bytes ({max_bytes}); re-run with --max-bytes {} to inspect or unpack",
+                        total_bytes.saturating_add(declared_size)
+                    ),
+                    size: declared_size,
+                    sha256: None,
+                });
+                continue;
+            }
+
+            let gap = member.offset - position;
+            if gap > remaining - declared_size {
+                if strict_limits { bail!("CAB gap exceeds decompression budget"); }
+                opaque.push(OpaqueItem {
+                    path: final_name,
+                    kind: "msi-cab-oversized".into(),
+                    reason: "member offset exceeds remaining decompression budget".into(),
+                    size: declared_size,
+                    sha256: None,
+                });
+                continue;
+            }
+            if gap > 0 {
+                let skipped = std::io::copy(&mut reader.by_ref().take(gap), &mut std::io::sink())?;
+                ensure!(skipped == gap, "truncated CAB folder");
+                *total_bytes += gap;
+            }
+            let mut data = Vec::new();
+            reader.by_ref().take(declared_size).read_to_end(&mut data)
+                .with_context(|| format!("read MSI CAB entry {raw_name}"))?;
+            ensure!(data.len() as u64 == declared_size, "truncated CAB member {raw_name}");
+            position = member.offset + declared_size;
+            *total_files += 1;
+            *total_bytes = total_bytes
+                .checked_add(data.len() as u64)
+                .context("MSI CAB extracted size overflow")?;
+            cab_meta.files.push(final_name.clone());
+            extracted.push(MsiExtractedFile {
+                cab_name: cab_meta.name.clone(),
+                cab_entry: raw_name,
+                path: final_name,
+                data,
+            });
+        }
     }
     Ok(())
 }
