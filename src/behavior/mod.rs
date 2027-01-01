@@ -15,6 +15,7 @@ mod metrics;
 pub(crate) mod model;
 pub(crate) mod parity;
 mod peers;
+pub mod proof;
 pub mod release;
 mod rendering;
 pub mod review;

@@ -42,6 +42,11 @@ enum Command {
     Release(linux_anything::behavior::release::Action),
     #[command(flatten)]
     Review(linux_anything::behavior::review::Action),
+    #[command(about = "Check replay outputs against independent requirements")]
+    Proof {
+        #[command(subcommand)]
+        action: linux_anything::behavior::proof::Action,
+    },
     #[command(flatten)]
     Migration(linux_anything::planner::Action),
     #[command(about = "Serve MCP tools over local standard input and output")]
@@ -220,6 +225,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Discovery(action) => return action.run(cli.json),
         Command::Release(action) => return action.run(cli.json),
         Command::Review(action) => return action.run(cli.json),
+        Command::Proof { action } => return action.run(cli.json),
         Command::Migration(action) => {
             return match action.run(cli.json) {
                 Err(e) if cli.json => {
@@ -400,7 +406,7 @@ const EXTRA_COMMAND_GROUPS: &[(&str, &[&str])] = &[
         "Scenarios, review & fuzzing",
         &[
             "scenario", "export", "import", "inspect", "coverage", "probe", "report", "fuzz",
-            "minimize", "selftest",
+            "minimize", "selftest", "proof",
         ],
     ),
     (
