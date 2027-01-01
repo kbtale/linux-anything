@@ -8,6 +8,12 @@ pub(super) struct Member {
     pub size: u64,
 }
 
+impl Member {
+    pub fn same_range(&self, other: &Self) -> bool {
+        self.offset == other.offset && self.size == other.size
+    }
+}
+
 pub(super) struct Folder {
     pub members: Vec<Member>,
     pub stream: String,
@@ -98,11 +104,15 @@ pub(super) fn open<R: Read + Seek>(source: R) -> Result<Streams<R>> {
     let mut folders = Vec::new();
     for mut group in groups.into_iter().filter(|g| !g.is_empty()) {
         group.sort_by_key(|(_, m)| (m.offset, m.size));
-        let mut end = 0;
-        for (_, member) in &group {
-            ensure!(member.offset >= end, "overlapping CAB members");
-            end = member.offset + member.size;
+        for pair in group.windows(2) {
+            let (previous, next) = (&pair[0].1, &pair[1].1);
+            ensure!(
+                previous.same_range(next) || previous.offset + previous.size <= next.offset,
+                "overlapping CAB members"
+            );
         }
+        let last = &group.last().unwrap().1;
+        let end = last.offset + last.size;
         let (index, first) = &group[0];
         directory[*index..*index + 4].copy_from_slice(&u32::try_from(end)?.to_le_bytes());
         directory[*index + 4..*index + 8].fill(0);

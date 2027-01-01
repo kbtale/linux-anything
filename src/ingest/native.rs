@@ -1109,6 +1109,7 @@ fn decode_string_pool(pool: &[u8], data: &[u8]) -> Result<(Vec<String>, usize)> 
 
 mod layout;
 mod cabinet;
+pub(super) mod burn;
 
 fn column_width(ty: u16, ref_size: usize) -> usize {
     if ty & 0x0800 != 0 {
@@ -1187,7 +1188,11 @@ fn unpack_cab_stream<R: Read + Seek>(
     for folder in folders {
         let mut reader = cabinet.read_file(&folder.stream)?;
         let mut position = 0;
-        for member in folder.members {
+        let mut members = folder.members.into_iter().peekable();
+        let mut shared = None;
+        while let Some(member) = members.next() {
+            let reuse = members.peek().is_some_and(|next| member.same_range(next));
+            let cached = shared.take();
             let raw_name = member.name;
             let declared_size = member.size;
             let safe_raw = safe_rel_path(&raw_name)?;
@@ -1238,7 +1243,11 @@ fn unpack_cab_stream<R: Read + Seek>(
                 continue;
             }
 
-            let gap = member.offset - position;
+            let gap = if cached.is_some() {
+                0
+            } else {
+                member.offset.checked_sub(position).context("invalid CAB member order")?
+            };
             if gap > remaining - declared_size {
                 if strict_limits { bail!("CAB gap exceeds decompression budget"); }
                 opaque.push(OpaqueItem {
@@ -1255,10 +1264,18 @@ fn unpack_cab_stream<R: Read + Seek>(
                 ensure!(skipped == gap, "truncated CAB folder");
                 *total_bytes += gap;
             }
-            let mut data = Vec::new();
-            reader.by_ref().take(declared_size).read_to_end(&mut data)
-                .with_context(|| format!("read MSI CAB entry {raw_name}"))?;
-            ensure!(data.len() as u64 == declared_size, "truncated CAB member {raw_name}");
+            let data = if let Some(bytes) = cached {
+                bytes
+            } else {
+                let mut bytes = Vec::new();
+                reader.by_ref().take(declared_size).read_to_end(&mut bytes)
+                    .with_context(|| format!("read MSI CAB entry {raw_name}"))?;
+                ensure!(bytes.len() as u64 == declared_size, "truncated CAB member {raw_name}");
+                bytes
+            };
+            if reuse {
+                shared = Some(data.clone());
+            }
             position = member.offset + declared_size;
             *total_files += 1;
             *total_bytes = total_bytes

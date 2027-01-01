@@ -1,4 +1,4 @@
-# Installer analysis and .NET verification in 0.20.0
+# Installer analysis and .NET verification
 
 Use an authorized local copy of the application. Inventory is static. Run probes only on libraries you trust. A child process and a timeout do not contain arbitrary native code. Use a disposable VM or isolated container for unfamiliar software.
 
@@ -12,9 +12,37 @@ linux-anything ingest unpacked/extracted --cache-dir .analysis --json > before.j
 
 Keep reports, the cache and extraction destination outside the input. Use a fresh destination. MSI payloads live under `extracted/`. Embedded managed resources have their own `resources/<origin-sha256>/<ordinal>/` paths. See `provenance.json` for original locations and hashes. Component and Directory metadata describe a logical installation tree. Custom actions, runtime installer properties and multi-volume cabinets can require independent inspection.
 
-The decoder exposes a contiguous read per compression folder through an in-memory view of its file index. The source cabinet stays intact. The cab library still handles decompression and block checksums. Scans release each MSI member after inspection. Unpacking spools the payloads to a temporary file before writing the destination. Allow space for both the spool and the final tree. A single large member and outer containers can still require substantial RAM.
+The decoder reads each compression folder sequentially. Different cabinet identifiers can refer to exactly the same offset and length in one folder. The decoder reads that range once and preserves every installed path and origin. Each logical file counts toward the file, byte and compression-ratio limits. Partial overlaps and nested ranges remain opaque. The cab library handles decompression and block checksums.
+
+Unpacking spools the payloads to a temporary file before writing the destination. Allow space for both the spool and the final tree. A large member, shared data and outer containers can still require substantial RAM.
 
 `--cache-dir` reuses managed metadata by content, extension and analyzer version. Use a private, trusted directory. The CLI checks entry integrity, rebuilds damaged entries and recomputes findings and graph relationships for each origin. Unpacking always uses original bytes. The cache contains static information only.
+
+### WiX Burn installers
+
+For a version 2 Burn section with attached cabinet data and a single Windows Installer database, pass the setup executable directly. The CLI reads the section's container table and original signature boundaries. It never starts setup or invokes an external extractor.
+
+```sh
+linux-anything ingest PowerToysSetup-0.103.3622.0-x64.exe --unpack tree --json > setup.json
+linux-anything ingest --verify tree
+```
+
+The original MSI is available at `tree/containers/installer.msi`. Its mapped files and managed resources use the same layout as a standalone MSI. The provenance manifest links each installed file to the executable, attached container, MSI member, cabinet and file identifier. The attached payloads and inner files share one extraction budget. The bootstrapper UI, network downloads and multi-MSI chains are outside this workflow.
+
+### Reproduce the PowerToys check
+
+Use the [PowerToys v0.103.3622 machine-wide x64 installer](https://github.com/microsoft/PowerToys/releases/tag/v0.103.3622), Python 3.11 or newer, and a CLI built from this checkout. The test checks the installer digest, runs the CLI with an empty executable search path and verifies every output against its provenance. The destination must be new. Allow at least 3 GB free for unpacking in addition to the installer and build.
+
+```powershell
+cargo build --locked
+python tests/powertoys_live.py target/debug/linux-anything.exe PowerToysSetup-0.103.3622.0-x64.exe checked
+```
+
+The expected SHA-256 inventory comes from Windows Installer's File, Component and Directory tables and the Windows cabinet decoder. For each installed file, concatenate `cabinet!identifier`, the relative installation path with forward slashes, decimal size and lowercase SHA-256 with tab separators and a final LF. Sort the records lexicographically, concatenate and hash the UTF-8 bytes. This covers all 2,931 paths in six cabinets, including 721 additional identifiers for shared ranges. The test also pins the original MSI digest.
+
+The reference run verified 4,136 outputs. Those comprise the MSI, 2,931 installed files totaling 1,114,042,247 bytes and 1,204 managed resources. Windows Installer and the Windows cabinet decoder were used once to establish the expected inventory. Repeating the test only requires the original installer, Python and the built CLI.
+
+The decoder uses the [WiX Burn section layout](https://github.com/wixtoolset/wix/blob/main/src/burn/engine/section.cpp) and the [Windows Installer storage class identifier](https://devblogs.microsoft.com/setup/identifying-windows-installer-file-types/) to locate the database.
 
 ## Choose a workflow
 

@@ -1063,6 +1063,54 @@ fn ingest_single_file(
             }));
         }
 
+        let mut container_opaque = Vec::new();
+        let attached = native::burn::attached_msi(
+            &data, &pe, max_files, max_bytes, unpacking, &mut container_opaque,
+        )?;
+        for mut item in container_opaque {
+            item.path = format!("{display_rel}!{}", item.path);
+            opaque.push(item);
+        }
+        if let Some(payload) = attached {
+            record_pe_findings(display_rel, &pe, findings, incompat, opaque, &data, true);
+            drop(data);
+            let origin = format!("{display_rel}!{}", payload.origin);
+            let msi = inspect_msi(
+                &origin,
+                &mut std::io::Cursor::new(&payload.data),
+                payload.remaining_files,
+                payload.remaining_bytes,
+                unpacking,
+                findings,
+                incompat,
+                ui_traces,
+                opaque,
+                warnings,
+                pending_writes,
+                managed_snapshots,
+            )?;
+            pending_writes.push(PendingWrite {
+                rel: "containers/installer.msi".into(),
+                origin,
+                kind: "msi".into(),
+                data: payload.data,
+            });
+            return Ok(Some(ArtifactReport {
+                path: display_rel.to_string(),
+                track: 4,
+                kind: "wix-burn".into(),
+                size,
+                sha256,
+                entry_points: Vec::new(),
+                bundle: None,
+                managed: None,
+                pe: Some(pe),
+                msi: Some(msi),
+                macho: None,
+                app_bundle: None,
+            }));
+        }
+
         if let Some(sea_res) = bundles::parse_node_sea(&data, Some(&pe), None, max_files, max_bytes)
         {
             let mut bundle = sea_res?;

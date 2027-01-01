@@ -1129,6 +1129,9 @@ fn mcp_ingest_enforces_execution_flag() {
     assert_eq!(rw[2]["result"]["structuredContent"]["status"], "verified");
 }
 
+#[path = "ingest/msi.rs"]
+mod msi;
+
 fn build_cab(entries: &[(&str, &[u8])]) -> Vec<u8> {
     use std::io::Cursor;
     let mut builder = cab::CabinetBuilder::new();
