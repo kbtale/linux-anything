@@ -51,6 +51,25 @@ To upgrade, update the checkout and rerun the install command. Run `linux-anythi
 - **Distribution & upstream sync:** `package`, `smoke`, `matrix`, `drift`, `sync`
 - **Binary-only & qualification:** `recompile`, `cleanroom`, `qualify`
 
+## Independent verification
+
+Use `linux-anything proof` to investigate a difference without changing the replay verdict.
+
+| Command | What it checks |
+| --- | --- |
+| [stability](stability.md) | Which observations vary between runs |
+| [corpus](corpus.md) | Structured input variants and malformed controls |
+| [check](proof.md) | Both implementations against independent answers |
+| [review](decisions.md) | A signed decision bound to the observed difference |
+| [menus](menus.md) | Commands exposed by a running application |
+| [plugin](native-plugins.md) | Exports, event order and document changes |
+| [document](document.md) | RTF structure and text fidelity |
+| [isolate](isolation.md) | GUI workflows on a disposable display |
+| [audit](publication-audit.md) | Staged evidence and encoded fixtures |
+| [regress](port-regressions.md) | Recorded cases and native port workflows |
+
+The corpus, menus, plugin, document, isolate, audit and regress commands require Python on PATH as `python` on Windows or `python3` on Linux.
+
 ## Self-test
 
 Run `linux-anything selftest` with Python 3 available as `python`. The CLI records a small program in a temporary workspace, replays a matching control and checks eight deliberately altered versions.

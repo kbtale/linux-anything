@@ -19,6 +19,15 @@ pub enum Action {
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Extension {
     #[command(
+        about = "Validate port recordings or replay trusted Linux builds in fresh workspaces"
+    )]
+    Regress {
+        #[arg(long, required = true, value_name = "SUITE=PATH")]
+        project: Vec<String>,
+        #[arg(long)]
+        native: bool,
+    },
+    #[command(
         about = "Inspect staged Git blobs and encoded fixtures without echoing their contents"
     )]
     Audit {
@@ -88,6 +97,7 @@ impl Action {
 impl Extension {
     fn run(&self, machine: bool) -> Result<ExitCode> {
         let body = match self {
+            Self::Regress { .. } => include_str!("proof/regress.py"),
             Self::Audit { .. } => include_str!("proof/audit.py"),
             Self::Isolate { .. } => include_str!("proof/isolate.py"),
             Self::Document { .. } => include_str!("proof/document.py"),

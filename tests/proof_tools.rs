@@ -185,6 +185,36 @@ Path("link.txt").write_text("https://example.org/?token="+"confidential")
 }
 
 #[test]
+fn regression_suites_reject_missing_or_substituted_cases() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    let args = [
+        "proof",
+        "regress",
+        "--project",
+        "yori=.",
+        "--project",
+        "linuxpad=.",
+    ];
+    let missing = invoke(path, &args, 3);
+    assert_eq!(missing["results"].as_array().unwrap().len(), 2);
+    assert_eq!(missing["results"][0]["status"], "missing_prerequisite");
+    std::fs::write(
+        path.join("windows.labundle"),
+        r#"{"evidence":{"cases":[{"id":"hexdump"}]}}"#,
+    )
+    .unwrap();
+    let invalid = invoke(path, &args, 1);
+    assert_eq!(invalid["results"][0]["status"], "invalid_reference");
+    assert_eq!(invalid["results"][1]["status"], "invalid_reference");
+    invoke(
+        path,
+        &["proof", "regress", "--project", "fq=.", "--project", "fq=."],
+        2,
+    );
+}
+
+#[test]
 fn structured_corpus_is_portable() {
     let root = tempfile::tempdir().unwrap();
     let p = root.path();
