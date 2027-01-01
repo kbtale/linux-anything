@@ -18,6 +18,11 @@ pub enum Action {
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Extension {
+    #[command(about = "Inventory native menus in a running process without invoking commands")]
+    Menus {
+        #[arg(long)]
+        pid: u32,
+    },
     #[command(about = "Generate portable XML, DEFLATE and Unicode fixtures")]
     Corpus {
         #[arg(long)]
@@ -43,6 +48,7 @@ impl Action {
 impl Extension {
     fn run(&self, machine: bool) -> Result<ExitCode> {
         let body = match self {
+            Self::Menus { .. } => include_str!("proof/menus.py"),
             Self::Corpus { .. } => include_str!("proof/corpus.py"),
         };
         let work = tempfile::tempdir()?;
