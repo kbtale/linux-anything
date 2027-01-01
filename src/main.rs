@@ -1,3 +1,4 @@
+mod proof;
 use anyhow::{Context, Result};
 use clap::{Args, CommandFactory, FromArgMatches, Parser, Subcommand};
 use linux_anything::{Options, Report, rules::RULES};
@@ -45,7 +46,7 @@ enum Command {
     #[command(about = "Check replay outputs against independent requirements")]
     Proof {
         #[command(subcommand)]
-        action: linux_anything::behavior::proof::Action,
+        action: proof::Action,
     },
     #[command(flatten)]
     Migration(linux_anything::planner::Action),

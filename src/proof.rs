@@ -1,0 +1,75 @@
+use anyhow::{Context, Result};
+use clap::Subcommand;
+use serde::Serialize;
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, ExitCode},
+};
+
+#[derive(Subcommand)]
+pub enum Action {
+    #[command(flatten)]
+    Core(linux_anything::behavior::proof::Action),
+    #[command(flatten)]
+    Extension(Extension),
+}
+
+#[derive(Subcommand, Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Extension {
+    #[command(about = "Generate portable XML, DEFLATE and Unicode fixtures")]
+    Corpus {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        out: PathBuf,
+        #[arg(long, default_value = "editor")]
+        tool: String,
+        #[arg(long = "arg")]
+        args: Vec<String>,
+    },
+}
+
+impl Action {
+    pub fn run(&self, machine: bool) -> Result<ExitCode> {
+        match self {
+            Self::Core(core) => core.run(machine),
+            Self::Extension(tool) => tool.run(machine),
+        }
+    }
+}
+
+impl Extension {
+    fn run(&self, machine: bool) -> Result<ExitCode> {
+        let body = match self {
+            Self::Corpus { .. } => include_str!("proof/corpus.py"),
+        };
+        let work = tempfile::tempdir()?;
+        let script = work.path().join("check.py");
+        fs::write(
+            &script,
+            format!("{body}\n{}", include_str!("proof/driver.py")),
+        )?;
+        let config = work.path().join("request.json");
+        fs::write(
+            &config,
+            serde_json::to_vec(&serde_json::json!({
+                "options":self,"machine":machine,"cli":std::env::current_exe()?
+            }))?,
+        )?;
+        let python = if cfg!(windows) { "python" } else { "python3" };
+        let status = Command::new(python)
+            .args(["-I", "-B", "-X", "utf8"])
+            .arg(script)
+            .arg(config)
+            .status()
+            .context("start Python for proof command")?;
+        Ok(ExitCode::from(match status.code() {
+            Some(0) => 0,
+            Some(1) => 1,
+            Some(3) => 3,
+            _ => 2,
+        }))
+    }
+}
