@@ -1,4 +1,5 @@
 import argparse
+import base64
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -49,3 +50,14 @@ with TemporaryDirectory() as folder:
     (work / "answers.json").write_text(json.dumps(rules))
     measure("known_answers", lambda: len(execute("proof", "check", "--run", "port",
                                                 "--rules", "answers.json")["checks"]), len(rules))
+    (work / "fixture.xml").write_bytes("<p:text xmlns:p='urn:example'>café 雪</p:text>".encode())
+    outputs = iter(str(index) for index in range(args.rounds+1))
+    measure("structured_inputs", lambda: execute("proof", "corpus", "--input", "fixture.xml",
+                                                "--out", next(outputs))["count"], 14)
+    index = work / "index"
+    index.mkdir()
+    data = base64.b64encode(b"example text " * 65536)
+    (index / "archive.json").write_text(json.dumps({"data": data.decode()}))
+    run(["git", "init", "-q"], cwd=index, check=True)
+    run(["git", "add", "archive.json"], cwd=index, check=True)
+    measure("encoded_index", lambda: execute("proof", "audit", "--path", "index")["files"], 1)
