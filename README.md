@@ -17,7 +17,7 @@
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
-  <a href="#a-real-port-example">A real port example</a> ·
+  <a href="#real-port-examples">Real port examples</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#frameworks-and-runtimes">Frameworks</a> ·
   <a href="#coverage">Coverage</a> ·
@@ -69,7 +69,9 @@ The test passes when the control matches and the CLI catches all eight deliberat
 
 </details>
 
-## A real port example
+<a id="a-real-port-example"></a>
+
+## Real port examples
 
 [Yori HexDump](examples/yori/README.md) prints a range of bytes from a file. We recorded the original Windows executable, ported the command to native Linux and deliberately shifted its starting offset by one byte. Both builds exited successfully on that input. **Only one printed the right bytes.**
 
@@ -78,6 +80,8 @@ The test passes when the control matches and the CLI catches all eight deliberat
 The digits show the text column of the hex dump. The exit codes belong to `linux-anything gate`. The corrected Linux build matched the Windows recording across all six steps in [one scenario](examples/yori/scenarios/hexdump.toml), including a missing-file error. Both hosts were x86-64. The Debian package also passed an isolated install, replay and removal test.
 
 [Reproduce the test and inspect the full difference](examples/yori/README.md). This result covers HexDump only, one command in the Yori suite.
+
+[Awake for Linux](https://github.com/kbtale/awake-for-linux) ports standalone Microsoft PowerToys Awake to MATE on X11. All eight Windows scenarios matched. A [deliberately broken build](https://github.com/kbtale/awake-for-linux/blob/main/evidence/no-display.json) still blocked suspend and exited successfully, but omitted the request to keep the display on. Only the display test failed.
 
 [ScreenToGif for Linux](https://github.com/kbtale/screentogif-linux) tests a desktop workflow. All ten GIF encoder cases matched. The full editor gate failed on 685 timeline pixels. The [preservation guide](docs/preservation.md) shows how to inventory the interface, record interactions and investigate a difference.
 
