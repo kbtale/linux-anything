@@ -1,2 +1,2 @@
-FROM linux-anything-packagers:0.9
+FROM linux-anything-packagers:local
 ADD --checksum=sha256:617aa77314d57c8b8e4fae9c3f0b35af7b30d5529cb69e98f64f92510ed98a46 --chmod=0755 https://github.com/AppImage/type2-runtime/releases/download/continuous/runtime-x86_64 /usr/local/lib/appimage-runtime

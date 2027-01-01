@@ -14,7 +14,7 @@ try {
     $source = & $cli traps --run windows --json
     $windowsCode = $LASTEXITCODE
     $source | Set-Content windows-results.json -Encoding utf8
-    $target = docker run --rm --network none --pull never --mount "type=bind,src=$linuxRunner,dst=/bin/la,readonly" --mount "type=bind,src=$base,dst=/evidence" --workdir /evidence linux-anything-traps:0.11 /bin/la traps --run linux --json
+    $target = docker run --rm --network none --pull never --mount "type=bind,src=$linuxRunner,dst=/bin/la,readonly" --mount "type=bind,src=$base,dst=/evidence" --workdir /evidence linux-anything-traps:local /bin/la traps --run linux --json
     $linuxCode = $LASTEXITCODE
     $target | Set-Content linux-results.json -Encoding utf8
     $reports = @("--verify",".linux-anything/traps/windows.json","--verify",".linux-anything/traps/linux.json")

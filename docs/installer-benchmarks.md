@@ -1,6 +1,6 @@
-# v0.20.0 measurement record
+# Installer and assembly benchmarks
 
-See the [release plan](PLAN-0.20.0.md) and [workflow guide](installer-verification.md). Measurements use a Windows 11 x64 machine and the unoptimized Cargo test and dev profiles. Other builds and tests were running concurrently. Timings are observations, not cross-machine guarantees. No proprietary application was used.
+These benchmarks measure [installer extraction and .NET analysis](installer-verification.md) on Windows 11 x64 using the unoptimized Cargo test and dev profiles. Other builds and tests ran concurrently. Timings depend on the machine and workload.
 
 ## Repeated reads of compressed data
 
@@ -40,7 +40,7 @@ The test used the complete installed Microsoft.NETCore.App 10.0.16 Windows runti
 | Empty analysis cache | 18.865 s | 0 | 172 |
 | Warm analysis cache, median of three | 5.343 s | 172 | 0 |
 
-“Cold” means an empty application cache. The OS page cache was not cleared. Warm scans still read inputs, inspect native headers, validate cache entries, reconstruct findings, traverse dependencies and serialize JSON. The 10× warm-scan goal remains unproven. This benchmark does not measure application behavior, peak resident memory or whole-installer speedup.
+“Cold” means an empty application cache. The OS page cache was not cleared. Warm scans still read inputs, inspect native headers, validate cache entries, reconstruct findings, traverse dependencies and serialize JSON. This benchmark does not measure application behavior, peak resident memory or whole-installer speedup.
 
 ```sh
 cargo build --locked

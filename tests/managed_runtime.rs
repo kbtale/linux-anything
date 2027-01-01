@@ -601,10 +601,10 @@ fn scenario_scaffold_from_ingest_produces_valid_contracts_and_respects_overwrite
     let report_path = root.join("ingest.json");
     let report = json!({
         "schema_version": 1,
-        "input": "SimioApp",
+        "input": "ExampleApp",
         "strategy": "Framework / Runtime Migration",
         "findings": [
-            { "rule": "win.graphics_managed", "capability": "graphics", "artifact": "Simio.dll" }
+            { "rule": "win.graphics_managed", "capability": "graphics", "artifact": "ExampleApp.dll" }
         ],
         "dotnet_closure": {
             "total_assemblies": 3,

@@ -16,7 +16,7 @@ if ($ExistingEvidence) {
 } else {
     $base = (New-Item -ItemType Directory -Path "target/ship-$([guid]::NewGuid().ToString('N'))").FullName
     Write-Output "Release evidence in $base"
-    docker @options --mount "type=bind,src=$root/tests/linux-distribution,dst=/harness,readonly" --mount "type=bind,src=$root/examples/distribution,dst=/example,readonly" --mount "type=bind,src=$base,dst=/out" linux-anything-release:0.9 python3 /harness/complex.py
+    docker @options --mount "type=bind,src=$root/tests/linux-distribution,dst=/harness,readonly" --mount "type=bind,src=$root/examples/distribution,dst=/example,readonly" --mount "type=bind,src=$base,dst=/out" linux-anything-release:local python3 /harness/complex.py
     if ($LASTEXITCODE) { throw "Multi-file package checks failed" }
 }
 foreach ($version in 2,3) {

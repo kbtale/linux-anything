@@ -13,7 +13,7 @@ if (!$DesktopTests) {
     if ($tests.Count -ne 1) { throw 'Specify -DesktopTests with the path to the Linux desktop integration test binary.' }
     $DesktopTests = $tests[0].FullName
 }
-$image = 'linux-anything-desktop:0.6'
+$image = 'linux-anything-desktop:local'
 $mounts = @(
     '--mount', "type=bind,src=$((Resolve-Path -LiteralPath $LinuxBinary).Path),dst=/bin/la,readonly",
     '--mount', "type=bind,src=$((Resolve-Path -LiteralPath $DesktopTests).Path),dst=/bin/desktop-tests,readonly",

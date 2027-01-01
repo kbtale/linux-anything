@@ -10,7 +10,7 @@ use std::{path::PathBuf, process::ExitCode};
 #[derive(Subcommand)]
 pub enum Action {
     #[command(
-        about = "Run external-vault qualification, untrusted-input scanning and authorization checks (v0.19)"
+        about = "Run external-vault qualification, untrusted-input scanning and authorization checks"
     )]
     Qualify {
         #[command(subcommand)]

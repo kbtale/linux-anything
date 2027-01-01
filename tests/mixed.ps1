@@ -1,8 +1,10 @@
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path "$PSScriptRoot\..\examples\mixed").Path
-$dir = (Resolve-Path "$PSScriptRoot\..\target\mixed-local").Path
+$dir = Join-Path $PSScriptRoot '..\target\mixed-local'
 $headers = "$dir\node_modules\node-api-headers"
-if (!(Test-Path "$headers\include\node_api.h")) { throw "Install the test headers per docs/v0.5.md" }
+if (!(Test-Path "$headers\include\node_api.h") -or !(Test-Path "$dir\node_modules\node-addon-api\napi.h")) {
+    throw "From the repository root, run npm install --prefix target/mixed-local --ignore-scripts --no-audit --no-fund node-addon-api@8 node-api-headers@1"
+}
 Push-Location $dir
 try {
     cl.exe /nologo /EHsc /std:c++17 /LD "$root\native\desk.cpp" "$root\native\location.cpp" /Fe:desk.dll /link /EXPORT:read_location

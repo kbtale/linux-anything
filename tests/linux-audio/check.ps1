@@ -12,7 +12,7 @@ if (!$AudioTests) {
     if ($tests.Count -ne 1) { throw 'Specify -AudioTests with the Linux audio test binary.' }
     $AudioTests = $tests[0].FullName
 }
-$image = 'linux-anything-audio:0.7'
+$image = 'linux-anything-audio:local'
 $mounts = @(
     '--mount', "type=bind,src=$((Resolve-Path -LiteralPath $LinuxBinary).Path),dst=/bin/la,readonly",
     '--mount', "type=bind,src=$((Resolve-Path -LiteralPath $AudioTests).Path),dst=/bin/test-audio,readonly",

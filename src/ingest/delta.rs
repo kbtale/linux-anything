@@ -34,7 +34,7 @@ struct Flow {
 
 pub fn compare(path: &Path, report: &IngestReport) -> Result<Value> {
     let previous: Snapshot = serde_json::from_reader(File::open(path)?)
-        .context("expected a v0.20.0 ingest report with workflows and root causes")?;
+        .context("expected an ingest report with workflows and root causes")?;
     ensure!(
         previous.schema_version == report.schema_version,
         "incompatible ingest schema"

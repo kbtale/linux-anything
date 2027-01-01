@@ -12,10 +12,10 @@ $base = (New-Item -ItemType Directory -Path "target/distribution-$([guid]::NewGu
 $packages = (New-Item -ItemType Directory -Path "$base/packages").FullName
 $project = (New-Item -ItemType Directory -Path "$base/project").FullName
 Write-Output "Local results in $base"
-docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$PSScriptRoot,dst=/harness,readonly" --mount "type=bind,src=$example,dst=/example,readonly" --mount "type=bind,src=$packages,dst=/out" linux-anything-release:0.9 python3 /harness/verify.py
+docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$PSScriptRoot,dst=/harness,readonly" --mount "type=bind,src=$example,dst=/example,readonly" --mount "type=bind,src=$packages,dst=/out" linux-anything-release:local python3 /harness/verify.py
 if ($LASTEXITCODE) { throw "Package lifecycle failed" }
 Copy-Item "$example/*" $project -Recurse
-docker run --rm --pull never --network none --mount "type=bind,src=$project,dst=/out" --workdir /out linux-anything-distribution:0.9 sh -ec 'gcc -DRELEASE=1 -O2 linecheck.c -o linecheck && musl-gcc -DRELEASE=1 -O2 linecheck.c -o linecheck-musl'
+docker run --rm --pull never --network none --mount "type=bind,src=$project,dst=/out" --workdir /out linux-anything-distribution:local sh -ec 'gcc -DRELEASE=1 -O2 linecheck.c -o linecheck && musl-gcc -DRELEASE=1 -O2 linecheck.c -o linecheck-musl'
 if ($LASTEXITCODE) { throw "Native builds failed" }
 Push-Location $project
 try {
@@ -28,7 +28,7 @@ program = "./linecheck-musl"
     @"
 baseline = "source"
 [matrix.debian]
-image = "linux-anything-distribution:0.9"
+image = "linux-anything-distribution:local"
 profile = "linux"
 runner = '$runner'
 files = ["linecheck"]
@@ -66,7 +66,7 @@ files = ["linecheck-musl"]
     @"
 baseline = "source"
 [matrix.broken]
-image = "linux-anything-distribution:0.9"
+image = "linux-anything-distribution:local"
 profile = "regression"
 runner = '$runner'
 files = ["reference.py"]

@@ -106,7 +106,7 @@ foreach ($spec in @(
     @('wayland', '1.5', '1', '1.5', 'wl150'),
     @('wayland', '2', '2', '1.0', 'wl200')
 )) {
-    docker run --rm --pull never --network none @deskMounts linux-anything-desktop:0.6 dbus-run-session -- sh /evidence/desk_run.sh @spec
+    docker run --rm --pull never --network none @deskMounts linux-anything-desktop:local dbus-run-session -- sh /evidence/desk_run.sh @spec
     if ($LASTEXITCODE) { throw "Desktop check failed for $($spec[4])" }
 }
 
@@ -200,7 +200,7 @@ for project,tool,baseline,field in [(ent_dir,"ent-app","win-ent","enterprise/aut
 print("Linux cross-OS enterprise and hardware verification passed")
 '@
 $linCheckPy | Set-Content -LiteralPath "$base/ent_hw_verify.py" -Encoding utf8
-docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$root/examples/enterprise,dst=/ent_examples,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-traps:0.11 python3 /evidence/ent_hw_verify.py
+docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$root/examples/enterprise,dst=/ent_examples,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-traps:local python3 /evidence/ent_hw_verify.py
 if ($LASTEXITCODE) { throw "Linux enterprise/hardware verification failed" }
 
 $fpScript = @'
@@ -232,7 +232,7 @@ with tempfile.TemporaryDirectory() as root:
     print("Flatpak smoke",mode)
 '@
 $fpScript | Set-Content -LiteralPath "$base/fp_verify.py" -Encoding utf8
-docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-packagers:0.9 python3 /evidence/fp_verify.py
+docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-packagers:local python3 /evidence/fp_verify.py
 if ($LASTEXITCODE) { throw "Flatpak verification failed" }
 
 $summaryPy = @'

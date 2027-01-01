@@ -67,5 +67,5 @@ try {
 } finally {
     Pop-Location
 }
-docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$port,dst=/port,readonly" --mount "type=bind,src=$up,dst=/upstream,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-release:0.9 python3 /port/verify.py
+docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$port,dst=/port,readonly" --mount "type=bind,src=$up,dst=/upstream,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-release:local python3 /port/verify.py
 if ($LASTEXITCODE) { throw "Native Linux verification failed" }

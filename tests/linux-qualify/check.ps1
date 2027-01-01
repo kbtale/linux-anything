@@ -1,6 +1,6 @@
 param(
     [string]$Linux = "target/x86_64-unknown-linux-gnu/debug/linux-anything",
-    [string]$Image = "linux-anything-release:0.9"
+    [string]$Image = "linux-anything-release:local"
 )
 $ErrorActionPreference = "Stop"
 $runner = (Resolve-Path -LiteralPath $Linux).Path

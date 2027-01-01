@@ -1,5 +1,5 @@
 set -eu
-image=linux-anything-desktop:0.6
+image=linux-anything-desktop:local
 docker build -t "$image" tests/linux-desktop
 binary="$(cargo test --locked --test desktop --no-run --message-format=json |
     python3 -c 'import json,sys

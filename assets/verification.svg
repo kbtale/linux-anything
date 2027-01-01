@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 246" width="960" height="246" role="img" aria-labelledby="title desc">
+<title id="title">When does a matching replay pass the gate?</title>
+<desc id="desc">The saved runs match in all three examples. With current evidence and no recorded fallback, the gate passes. If the build changed, the evidence is stale. A recorded compatibility fallback also blocks verification.</desc>
+<style>
+text{font-family:Arial,Helvetica,sans-serif;font-size:25px;fill:#0b2545}
+.cmd{font:700 32px Consolas,"Liberation Mono",monospace;fill:#e2f646;text-anchor:middle}
+.match{font:italic 49px "Times New Roman",serif;letter-spacing:-.04em;fill:#fdfdf9;text-anchor:middle}
+.result{font-weight:bold}
+.code{text-anchor:end;font-size:22px}
+@media(max-width:540px){text{font-size:27px}.code{font-size:26px}.cmd{font-size:38px}}
+</style>
+<rect width="173" height="246" rx="23" fill="#0b2545"/>
+<rect x="185" width="775" height="246" rx="23" fill="#f3f2e9"/>
+<text class="cmd" x="86" y="96">diff</text>
+<text class="match" x="86" y="156">Match</text>
+<text class="cmd" x="245" y="133" style="fill:#0b2545">gate</text>
+<g fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-width="3">
+<path d="M301 123h56m-10-10 10 10-10 10M318 123V60q0-13 13-13h26m-10-10 10 10-10 10M318 123v63q0 13 13 13h26m-10-10 10 10-10 10" stroke="#20477a"/>
+<path d="M634 47h38m-10-10 10 10-10 10M634 123h38m-10-10 10 10-10 10M634 199h38m-10-10 10 10-10 10" stroke="#0b2545"/>
+</g>
+<g>
+<text x="380" y="40">Current evidence,</text>
+<text x="380" y="69">no fallback</text>
+<text x="380" y="132">Build changed</text>
+<text x="380" y="208">Fallback recorded</text>
+</g>
+<rect x="699" y="17" width="242" height="60" rx="15" fill="#e2f646"/>
+<text class="result" x="720" y="56">Pass</text>
+<text class="code" x="920" y="55">Exit 0</text>
+<text class="result" x="720" y="132">Stale</text>
+<text class="code" x="920" y="131">Exit 3</text>
+<text class="result" x="720" y="208">Blocked</text>
+<text class="code" x="920" y="207">Exit 3</text>
+</svg>

@@ -1,7 +1,7 @@
 param(
     [string]$App = "target/release/linux-anything.exe",
     [string]$Linux = "target/x86_64-unknown-linux-gnu/debug/linux-anything",
-    [string]$Image = "linux-anything-traps:0.11"
+    [string]$Image = "linux-anything-traps:local"
 )
 $ErrorActionPreference = "Stop"
 $cli = (Resolve-Path -LiteralPath $App).Path

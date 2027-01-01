@@ -13,7 +13,7 @@ Write-Output "Graphics/media evidence in $base"
 
 Copy-Item examples/graphics/* $winProj -Recurse
 New-Item -ItemType Directory -Path "$winProj/dist" -Force | Out-Null
-docker run --rm --pull never --network none --mount "type=bind,src=$winProj/dist,dst=/out" linux-anything-traps:0.11 cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /out/
+docker run --rm --pull never --network none --mount "type=bind,src=$winProj/dist,dst=/out" linux-anything-traps:local cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf /out/
 if ($LASTEXITCODE) { throw "Font fixture unavailable" }
 $vcvars = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
 cmd /c "`"$vcvars`" >nul && cl /nologo /EHsc /O2 /Fo:`"$winProj\dist\\`" /Fe:`"$winProj\dist\win_gpu.exe`" `"$winProj\win_gpu.cpp`" d3d11.lib d3dcompiler.lib dwrite.lib"
@@ -164,7 +164,7 @@ for profile in ("linux","cheat","bad-speech","bad-camera","bad-accel"):
 print("Linux Vulkan 1.4 / FreeType2 / Plugin verification passed")
 '@
 $gfxVerify | Set-Content -LiteralPath "$base/gfx_verify.py" -Encoding utf8
-docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$base,dst=/evidence" --workdir /evidence linux-anything-traps:0.11 python3 /evidence/gfx_verify.py
+docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$base,dst=/evidence" --workdir /evidence linux-anything-traps:local python3 /evidence/gfx_verify.py
 if ($LASTEXITCODE) { throw "Linux graphics/compute/plugin verification failed" }
 
 $pipewireScript = @'
@@ -204,7 +204,7 @@ kill "$WP_PID" "$PW_PID" 2>/dev/null || true
 echo "PipeWire latency, disconnect and recovery passed"
 '@
 [System.IO.File]::WriteAllText("$base/pw_verify.sh", ($pipewireScript -replace "`r`n", "`n"), [System.Text.Encoding]::ASCII)
-docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$root/tests/linux-audio,dst=/harness,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-audio:0.7 dbus-run-session -- sh /evidence/pw_verify.sh
+docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$root/tests/linux-audio,dst=/harness,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-audio:local dbus-run-session -- sh /evidence/pw_verify.sh
 if ($LASTEXITCODE) { throw "PipeWire disconnect/recovery verification failed" }
 
 $videoVerify = @'
@@ -254,7 +254,7 @@ assert frame_count == 12, frame_count
 print("Linux FFmpeg video drift, drop and accel_video probe passed")
 '@
 $videoVerify | Set-Content -LiteralPath "$base/vid_verify.py" -Encoding utf8
-docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$root/examples/video,dst=/video_examples,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-video:0.8 python3 /evidence/vid_verify.py
+docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$root/examples/video,dst=/video_examples,readonly" --mount "type=bind,src=$base,dst=/evidence" linux-anything-video:local python3 /evidence/vid_verify.py
 if ($LASTEXITCODE) { throw "Linux video drift/drop verification failed" }
 
 $summaryPy = @'

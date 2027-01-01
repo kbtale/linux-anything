@@ -1,6 +1,6 @@
 # Porting Yori HexDump to native Linux
 
-This example compares one command from [Yori](https://github.com/malxau/yori) across Windows and Linux. It uses the original MSVC executable as the reference and a native C build on Linux. The recorded results below come from linux-anything 0.19.0 on x86-64.
+This example compares one command from [Yori](https://github.com/malxau/yori) on two x86-64 hosts. It uses the original MSVC executable as the Windows reference and a native C build on Linux.
 
 [port.py](port.py) extracts the formatting and stream code from the pinned source and adapts Windows calls. The generated file contains 1,229 nonblank lines. [posix.c](posix.c) supplies 135 lines of native file, console and command-line handling. The Linux build preserves the original CRLF output.
 
@@ -38,10 +38,10 @@ Use Windows x64 with PowerShell, Visual Studio 2022 C++ Build Tools, Docker conf
 3. Prepare the local test image if it is missing. The build downloads dependencies. The image tags identify the test environments independently of the CLI version.
 
 ```powershell
-docker build -t linux-anything-audio:0.7 tests/linux-audio
-docker build -t linux-anything-distribution:0.9 tests/linux-distribution/image
-docker build -t linux-anything-packagers:0.9 tests/linux-distribution/tools
-docker build -t linux-anything-release:0.9 tests/linux-distribution/runtime
+docker build -t linux-anything-audio:local tests/linux-audio
+docker build -t linux-anything-distribution:local tests/linux-distribution/image
+docker build -t linux-anything-packagers:local tests/linux-distribution/tools
+docker build -t linux-anything-release:local tests/linux-distribution/runtime
 ```
 
 Run the harness with the prepared files. Supply `-Windows` and `-Linux` to override the default CLI paths.

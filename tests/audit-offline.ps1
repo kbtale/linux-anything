@@ -24,5 +24,5 @@ foreach ($project in 'behavior', 'service') {
         Pop-Location
     }
 }
-docker run --rm --pull never --network none --mount "type=bind,src=$folder,dst=/inputs,readonly" --mount "type=bind,src=$linux,dst=/bin/la,readonly" --mount "type=bind,src=$PSScriptRoot/linux-desktop,dst=/harness,readonly" linux-anything-desktop:0.6 sh /harness/offline.sh
+docker run --rm --pull never --network none --mount "type=bind,src=$folder,dst=/inputs,readonly" --mount "type=bind,src=$linux,dst=/bin/la,readonly" --mount "type=bind,src=$PSScriptRoot/linux-desktop,dst=/harness,readonly" linux-anything-desktop:local sh /harness/offline.sh
 if ($LASTEXITCODE) { throw 'Offline replay checks failed' }

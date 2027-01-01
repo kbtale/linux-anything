@@ -14,7 +14,7 @@ if (!$VideoTests) {
     $VideoTests = $tests[0].FullName
 }
 if ($Window -and !$WindowsBinary) { throw 'Supply -WindowsBinary for the dedicated window check.' }
-$image = 'linux-anything-video:0.8'
+$image = 'linux-anything-video:local'
 $mounts = @(
     '--mount', "type=bind,src=$((Resolve-Path -LiteralPath $LinuxBinary).Path),dst=/bin/la,readonly",
     '--mount', "type=bind,src=$((Resolve-Path -LiteralPath $VideoTests).Path),dst=/bin/test-video,readonly",

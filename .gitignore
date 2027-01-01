@@ -11,11 +11,11 @@
 /npm/*/LICENSE
 /npm/*/LICENSE-OUTPUT
 /npm/linux-anything/README.md
-/PLAN-1.0.md
-/PLAN-1.0-EXPANDED.md
+PLAN.md
+PLAN-*.md
 /GITHUB_DESCRIPTION.txt
 /docs/architecture.md
 /docs/semantic-traps.md
 /docs/showcase.md
-/docs/v0.*.md
+/docs/v[0-9]*.md
 /CHANGELOG.md

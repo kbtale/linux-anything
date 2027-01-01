@@ -73,19 +73,12 @@ The test passes when the control matches and the CLI catches all eight deliberat
 
 ## Real port examples
 
-[Yori HexDump](examples/yori/README.md) prints a range of bytes from a file. We recorded the original Windows executable, ported the command to native Linux and deliberately shifted its starting offset by one byte. Both builds exited successfully on that input. **Only one printed the right bytes.**
-
-![Step 3 of the Yori test. Windows printed 34567. The broken Linux build printed 45678 and failed the gate. The corrected build printed 34567 and passed.](assets/yori.svg)
-
-The digits show the text column of the hex dump. The exit codes belong to `linux-anything gate`. The corrected Linux build matched the Windows recording across all six steps in [one scenario](examples/yori/scenarios/hexdump.toml), including a missing-file error. Both hosts were x86-64. The Debian package also passed an isolated install, replay and removal test.
-
-[Reproduce the test and inspect the full difference](examples/yori/README.md). This result covers HexDump only, one command in the Yori suite.
-
-[Awake for Linux](https://github.com/kbtale/awake-for-linux) ports standalone Microsoft PowerToys Awake to MATE on X11. All eight Windows scenarios matched. A [deliberately broken build](https://github.com/kbtale/awake-for-linux/blob/main/evidence/no-display.json) still blocked suspend and exited successfully, but omitted the request to keep the display on. Only the display test failed.
-
-[ScreenToGif for Linux](https://github.com/kbtale/screentogif-linux) tests a desktop workflow. All ten GIF encoder cases matched. The full editor gate failed on 685 timeline pixels. The [preservation guide](docs/preservation.md) shows how to inventory the interface, record interactions and investigate a difference.
-
-[LinuxPad++](https://github.com/kbtale/linuxpad-plus-plus) ports Notepad++ to GTK 3. All 39 recorded editing and input workflows matched, but the desktop gate failed. A plugin mismatch prompted [an independent check](https://github.com/kbtale/linuxpad-plus-plus#when-matching-windows-would-lose-information). LinuxPad++ recovered the original XML from all 22 SAML requests. The Windows plugin recovered it from 11.
+| Port | What the tests showed |
+| --- | --- |
+| [Awake for Linux](https://github.com/kbtale/awake-for-linux) | All eight PowerToys Awake scenarios matched. The display test caught a [deliberately broken build](https://github.com/kbtale/awake-for-linux/blob/main/evidence/no-display.json). |
+| [ScreenToGif for Linux](https://github.com/kbtale/screentogif-linux) | All ten GIF encoder cases matched. The [editor check](https://github.com/kbtale/screentogif-linux/blob/main/verification/loaded-results.txt) failed on 685 timeline pixels. |
+| [LinuxPad++](https://github.com/kbtale/linuxpad-plus-plus) | All 39 recorded Notepad++ editing and input workflows matched. The [desktop check](https://github.com/kbtale/linuxpad-plus-plus/blob/main/evidence/visual-gate.json) failed. |
+| [WinDirStat for Linux](https://github.com/kbtale/windirstat-linux) | [Subtree percentages](https://github.com/kbtale/windirstat-linux#scope-and-platform-notes) can differ. Windows counts allocated space and the Linux port uses logical file size. |
 
 ## How it works
 
@@ -101,6 +94,8 @@ Use the same CLI version on both hosts. [Follow the Windows and Linux commands](
 ### What a passing gate means
 
 `diff` compares saved results. `gate` also checks that the build, scenarios and required evidence are current. It rejects recorded compatibility fallbacks. **A pass covers the scenarios you ran, within their comparison rules.** Untested paths and unreported fallbacks can escape detection.
+
+[![Even when the saved runs match, the gate requires current evidence and no recorded fallbacks. A changed build needs another replay. A recorded fallback blocks the gate.](assets/verification.svg)](docs/cli-and-mcp.md#exit-codes)
 
 <details>
 <summary>What else should I check before shipping?</summary>
@@ -120,7 +115,7 @@ The CLI analyzes, records, replays and compares locally, without telemetry or ba
 
 These checks identify dependencies in source trees (`assess`) and shipped applications (`ingest`). You or your agent still adapt the platform-specific code.
 
-For packaged applications, see [installer analysis and .NET verification](docs/installer-verification.md) and the [v0.20.0 benchmarks](docs/benchmarks-0.20.0.md).
+For packaged applications, see [installer analysis and .NET verification](docs/installer-verification.md) and the [installer benchmarks](docs/installer-benchmarks.md).
 
 | Stack | What linux-anything can identify |
 | --- | --- |
@@ -175,9 +170,11 @@ For packaged applications, see [installer analysis and .NET verification](docs/i
 | Set up a workspace | `doctor` `setup` `mcp` `init` |
 | Understand the project | `assess` `analyze` `graph` `explain` `rules` `traps` `discover` |
 | Inspect binaries and devices | `ingest` `abi` `deps` `hardware` `audio-devices` |
+| Inspect assemblies and plugins | `dotnet-probe` `plugins-audit` |
+| Verify desktop interfaces | `surface` `parity` `visual` |
 | Plan and coordinate changes | `plan` `status` `next` `decide` `handoff` |
 | Record and transfer behavior | `scenario` `record` `inspect` `export` `import` |
-| Verify the port | `replay` `diff` `gate` `coverage` `report` `qualify` |
+| Verify the port | `replay` `diff` `gate` `coverage` `report` `qualify` `proof` |
 | Investigate edge cases | `selftest` `probe` `fuzz` `minimize` |
 | Track and remove fallbacks | `bridge` `ledger` `replace` `rollback` `retire` |
 | Work from binaries | `recompile` `cleanroom` |

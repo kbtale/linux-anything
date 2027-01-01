@@ -31,5 +31,5 @@ if (!$rejected) { throw "Native escalation missing" }
 $inputDir = (New-Item -ItemType Directory -Path "$base/input").FullName
 Copy-Item "$example/scenarios" $inputDir -Recurse
 Copy-Item "$example/*.py","$example/*.ini","$example/*.toml" $inputDir
-docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$PSScriptRoot,dst=/tests,readonly" --mount "type=bind,src=$inputDir,dst=/example,readonly" --mount "type=bind,src=$transfer/source.labundle,dst=/transfer/source.labundle,readonly" --mount "type=bind,src=$out,dst=/out" linux-anything-discovery:0.10 python3 /tests/verify.py
+docker run --rm --pull never --network none --mount "type=bind,src=$runner,dst=/bin/la,readonly" --mount "type=bind,src=$PSScriptRoot,dst=/tests,readonly" --mount "type=bind,src=$inputDir,dst=/example,readonly" --mount "type=bind,src=$transfer/source.labundle,dst=/transfer/source.labundle,readonly" --mount "type=bind,src=$out,dst=/out" linux-anything-discovery:local python3 /tests/verify.py
 if ($LASTEXITCODE) { throw "Linux verification failed" }
