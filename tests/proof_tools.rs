@@ -81,6 +81,49 @@ fn rtf_checks_font_references_surrogates_and_paragraphs() {
 }
 
 #[test]
+fn isolation_rejects_an_invalid_timeout_before_launch() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    let result = invoke(
+        path,
+        &[
+            "proof",
+            "isolate",
+            "--timeout",
+            "0",
+            "--",
+            "python",
+            "-c",
+            "open('marker','w').close()",
+        ],
+        2,
+    );
+    assert_eq!(result["status"], "error");
+    assert!(!path.join("marker").exists());
+}
+
+#[cfg(windows)]
+#[test]
+fn no_fallback_to_the_interactive_desktop() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    let result = invoke(
+        path,
+        &[
+            "proof",
+            "isolate",
+            "--",
+            "python",
+            "-c",
+            "open('marker','w').close()",
+        ],
+        3,
+    );
+    assert_eq!(result["status"], "private_display_unavailable");
+    assert!(!path.join("marker").exists());
+}
+
+#[test]
 fn structured_corpus_is_portable() {
     let root = tempfile::tempdir().unwrap();
     let p = root.path();

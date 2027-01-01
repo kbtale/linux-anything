@@ -18,6 +18,13 @@ pub enum Action {
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Extension {
+    #[command(about = "Run a trusted workflow on a disposable Linux X11 desktop")]
+    Isolate {
+        #[arg(long, default_value_t = 90)]
+        timeout: u32,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     #[command(
         about = "Check font references and compare exported RTF text with an independent answer"
     )]
@@ -70,6 +77,7 @@ impl Action {
 impl Extension {
     fn run(&self, machine: bool) -> Result<ExitCode> {
         let body = match self {
+            Self::Isolate { .. } => include_str!("proof/isolate.py"),
             Self::Document { .. } => include_str!("proof/document.py"),
             Self::Plugin { .. } => include_str!("proof/plugin.py"),
             Self::Menus { .. } => include_str!("proof/menus.py"),
