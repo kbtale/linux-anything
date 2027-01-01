@@ -12,6 +12,22 @@ fn invoke(root: &Path, args: &[&str], code: i32) -> Value {
     serde_json::from_slice(&result.stdout).unwrap()
 }
 
+#[cfg(windows)]
+#[test]
+fn live_menus_keep_duplicate_names() {
+    assert!(
+        Command::new("python")
+            .args([
+                "-B",
+                "tests/live_menus.py",
+                env!("CARGO_BIN_EXE_linux-anything")
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
 #[test]
 fn structured_corpus_is_portable() {
     let root = tempfile::tempdir().unwrap();
