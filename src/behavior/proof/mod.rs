@@ -1,3 +1,4 @@
+mod decision;
 use super::{current, model::*, storage, verdict};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Subcommand;
@@ -11,6 +12,8 @@ use std::{
 
 #[derive(Subcommand)]
 pub enum Action {
+    #[command(about = "Verify an owner's signed, evidence-bound divergence decision")]
+    Review(decision::Review),
     #[command(about = "Test both sides of a replay against known answers")]
     Check {
         #[arg(long)]
@@ -23,6 +26,7 @@ pub enum Action {
 impl Action {
     pub fn run(&self, machine: bool) -> Result<ExitCode> {
         let (code, report) = match self {
+            Self::Review(args) => decision::verify(args)?,
             Self::Check { run, rules } => check(run, rules)?,
         };
         let mut result = report;

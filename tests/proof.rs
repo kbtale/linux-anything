@@ -66,6 +66,83 @@ fn replay(p: &Path, name: &str, code: i32) {
     );
 }
 #[test]
+fn owner_signature_binds_both_replays() {
+    let root = fixture();
+    let owner = tempfile::tempdir().unwrap();
+    let p = root.path();
+    run(p, &["record", "--id", "source"], 0);
+    let rules = p.join("rules.json");
+    fs::write(
+        &rules,
+        json!([rule("stdout", "café"), rule("filesystem/output", "café")]).to_string(),
+    )
+    .unwrap();
+    let report = |name: &str| {
+        replay(p, name, 1);
+        run(
+            p,
+            &["proof", "check", "--run", name, "--rules", "rules.json"],
+            1,
+        )
+    };
+    let a = report("first");
+    let b = report("second");
+    let choice = json!({"original_digest":a["original_digest"],"candidate_digest":a["candidate_digest"],
+        "repeat_digest":b["candidate_digest"],"rules_digest":a["rules_digest"],
+        "rationale":"The documented copy operation must retain Unicode","compatibility":"Consumers receive the complete UTF-8 data","disposition":"accept_change"});
+    let file = p.join("decision.json");
+    fs::write(&file, choice.to_string()).unwrap();
+    let key = owner.path().join("key");
+    let status = Command::new("ssh-keygen")
+        .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+        .arg(&key)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    let policy = owner.path().join("allowed");
+    fs::write(
+        &policy,
+        format!(
+            "owner {}",
+            fs::read_to_string(key.with_extension("pub")).unwrap()
+        ),
+    )
+    .unwrap();
+    assert!(
+        Command::new("ssh-keygen")
+            .args(["-q", "-Y", "sign", "-n", "linux-anything-review", "-f"])
+            .arg(&key)
+            .arg(&file)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let args = [
+        "proof",
+        "review",
+        "--run",
+        "first",
+        "--repeat",
+        "second",
+        "--rules",
+        "rules.json",
+        "--decision",
+        "decision.json",
+        "--signature",
+        "decision.json.sig",
+        "--trusted",
+        policy.to_str().unwrap(),
+    ];
+    assert_eq!(run(p, &args, 1)["review"], "verified");
+    run(p, &["gate", "--run", "first"], 1);
+    fs::write(&file, format!("{choice}\n")).unwrap();
+    run(p, &args, 2);
+    fs::write(&file, choice.to_string()).unwrap();
+    fs::write(&rules, json!([rule("stdout", "café")]).to_string()).unwrap();
+    run(p, &args, 2);
+}
+
+#[test]
 fn independent_answers_do_not_override_parity() {
     let root = fixture();
     let p = root.path();
