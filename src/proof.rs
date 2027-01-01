@@ -18,6 +18,17 @@ pub enum Action {
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Extension {
+    #[command(about = "Check a trusted native plugin with and without the module loaded")]
+    Plugin {
+        #[arg(long)]
+        host: PathBuf,
+        #[arg(long)]
+        module: PathBuf,
+        #[arg(long)]
+        contract: PathBuf,
+        #[arg(long)]
+        driver: Option<PathBuf>,
+    },
     #[command(about = "Inventory native menus in a running process without invoking commands")]
     Menus {
         #[arg(long)]
@@ -48,6 +59,7 @@ impl Action {
 impl Extension {
     fn run(&self, machine: bool) -> Result<ExitCode> {
         let body = match self {
+            Self::Plugin { .. } => include_str!("proof/plugin.py"),
             Self::Menus { .. } => include_str!("proof/menus.py"),
             Self::Corpus { .. } => include_str!("proof/corpus.py"),
         };
