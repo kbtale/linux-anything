@@ -1,4 +1,5 @@
 mod decision;
+mod stability;
 use super::{current, model::*, storage, verdict};
 use anyhow::{Context, Result, bail, ensure};
 use clap::Subcommand;
@@ -12,6 +13,8 @@ use std::{
 
 #[derive(Subcommand)]
 pub enum Action {
+    #[command(about = "Repeat scenarios without approving unstable output")]
+    Stability(stability::Stability),
     #[command(about = "Verify an owner's signed, evidence-bound divergence decision")]
     Review(decision::Review),
     #[command(about = "Test both sides of a replay against known answers")]
@@ -26,6 +29,7 @@ pub enum Action {
 impl Action {
     pub fn run(&self, machine: bool) -> Result<ExitCode> {
         let (code, report) = match self {
+            Self::Stability(args) => stability::run(args)?,
             Self::Review(args) => decision::verify(args)?,
             Self::Check { run, rules } => check(run, rules)?,
         };
