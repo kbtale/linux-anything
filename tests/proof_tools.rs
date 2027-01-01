@@ -28,6 +28,22 @@ fn live_menus_keep_duplicate_names() {
     );
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn verify_native_callbacks_and_control() {
+    assert!(
+        Command::new("python3")
+            .args([
+                "-B",
+                "tests/native_plugin.py",
+                env!("CARGO_BIN_EXE_linux-anything")
+            ])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
 #[test]
 fn structured_corpus_is_portable() {
     let root = tempfile::tempdir().unwrap();
