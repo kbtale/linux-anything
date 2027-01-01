@@ -39,9 +39,8 @@ if sys.argv[1] == "child":
     Path(sys.argv[4]).write_text(str(Path.cwd()))
     print("private")
 elif sys.argv[1] == "linger":
-    sp.Popen([sys.executable, "-c", "import time,sys,pathlib; time.sleep(2); pathlib.Path(sys.argv[1]).touch()",
-              sys.argv[2]])
-    Path(sys.argv[3]).touch()
+    sp.Popen([sys.executable, "-c", "import time,sys,pathlib; pathlib.Path(sys.argv[2]).touch(); "
+              "time.sleep(10); pathlib.Path(sys.argv[1]).touch()", sys.argv[2], sys.argv[3]])
     time.sleep(30)
 else:
     with tempfile.TemporaryDirectory() as directory:
@@ -59,9 +58,9 @@ else:
         assert (root / "marker").read_text() == "outside"
         late = root / "late"
         started = root / "started"
-        code, data = run(2, *cmd, "linger", str(late), str(started))
+        code, data = run(8, *cmd, "linger", str(late), str(started))
         assert started.exists() and code == 1 and data["status"] == "timeout", data
-        time.sleep(1)
+        time.sleep(max(0, started.stat().st_mtime + 11 - time.time()))
         assert not late.exists()
         code, data = run(10, sys.executable, "-c", "raise SystemExit(7)")
         assert code == 1 and data["exit_code"] == 7, data
