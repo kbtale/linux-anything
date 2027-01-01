@@ -45,6 +45,42 @@ fn verify_native_callbacks_and_control() {
 }
 
 #[test]
+fn rtf_checks_font_references_surrogates_and_paragraphs() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path();
+    let output = path.join("result.rtf");
+    let sample =
+        r"{\rtf1\ansi\deff0{\fonttbl{\f0 Courier;}}\f0 A\par \tab \u-10179?\u-8704? \{x\} \\f7}";
+    std::fs::write(path.join("expected.txt"), "A\n\t😀 {x} \\f7").unwrap();
+    let check = |data: &str, code| {
+        std::fs::write(&output, data).unwrap();
+        invoke(
+            path,
+            &[
+                "proof",
+                "document",
+                "--input",
+                "result.rtf",
+                "--expected",
+                "expected.txt",
+            ],
+            code,
+        )
+    };
+    let result = check(sample, if cfg!(windows) { 0 } else { 3 });
+    assert_eq!(result["text_matches"], true);
+    assert_eq!(result["paragraphs"], 1);
+    let wrong = check(&sample.replace(r"\f0 A", r"\f42 A"), 1);
+    assert_eq!(wrong["missing_fonts"], serde_json::json!([42]));
+    assert_eq!(
+        check(&sample.replace(r"\par", r"\tab"), 1)["text_matches"],
+        false
+    );
+    check(&sample[..sample.len() - 1], 3);
+    check(&sample.replace(r"\tab", r"\object"), 3);
+}
+
+#[test]
 fn structured_corpus_is_portable() {
     let root = tempfile::tempdir().unwrap();
     let p = root.path();

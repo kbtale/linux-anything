@@ -18,6 +18,17 @@ pub enum Action {
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Extension {
+    #[command(
+        about = "Check font references and compare exported RTF text with an independent answer"
+    )]
+    Document {
+        #[arg(long)]
+        input: PathBuf,
+        #[arg(long)]
+        expected: PathBuf,
+        #[arg(long)]
+        reader: Option<PathBuf>,
+    },
     #[command(about = "Check a trusted native plugin with and without the module loaded")]
     Plugin {
         #[arg(long)]
@@ -59,6 +70,7 @@ impl Action {
 impl Extension {
     fn run(&self, machine: bool) -> Result<ExitCode> {
         let body = match self {
+            Self::Document { .. } => include_str!("proof/document.py"),
             Self::Plugin { .. } => include_str!("proof/plugin.py"),
             Self::Menus { .. } => include_str!("proof/menus.py"),
             Self::Corpus { .. } => include_str!("proof/corpus.py"),
