@@ -18,6 +18,17 @@ pub enum Action {
 #[derive(Subcommand, Serialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Extension {
+    #[command(
+        about = "Inspect staged Git blobs and encoded fixtures without echoing their contents"
+    )]
+    Audit {
+        #[arg(long, default_value = ".")]
+        path: PathBuf,
+        #[arg(long)]
+        allow_host: Vec<String>,
+        #[arg(long)]
+        reviewed: Vec<String>,
+    },
     #[command(about = "Run a trusted workflow on a disposable Linux X11 desktop")]
     Isolate {
         #[arg(long, default_value_t = 90)]
@@ -77,6 +88,7 @@ impl Action {
 impl Extension {
     fn run(&self, machine: bool) -> Result<ExitCode> {
         let body = match self {
+            Self::Audit { .. } => include_str!("proof/audit.py"),
             Self::Isolate { .. } => include_str!("proof/isolate.py"),
             Self::Document { .. } => include_str!("proof/document.py"),
             Self::Plugin { .. } => include_str!("proof/plugin.py"),

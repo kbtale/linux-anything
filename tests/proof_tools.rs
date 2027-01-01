@@ -124,6 +124,67 @@ fn no_fallback_to_the_interactive_desktop() {
 }
 
 #[test]
+fn publication_checks_staged_bytes_without_printing_private_content() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path();
+    let git = |args: &[&str]| {
+        assert!(
+            Command::new("git")
+                .current_dir(path)
+                .args(args)
+                .status()
+                .unwrap()
+                .success()
+        )
+    };
+    git(&["init", "--quiet"]);
+    invoke(path, &["proof", "audit"], 3);
+    let prepare = r#"from pathlib import Path
+import base64,json,zlib,zipfile
+data=b'/home/'+b'confidential'+b'/input'
+packed=base64.b64encode(zlib.compress(data,wbits=-15)).decode()
+with zipfile.ZipFile("bundle.zip","w",zipfile.ZIP_DEFLATED) as z:
+    z.writestr("input.json",json.dumps({"data":packed}))
+Path("capture.png").write_bytes(base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII="))
+Path("link.txt").write_text("https://example.org/?token="+"confidential")
+"#;
+    assert!(
+        Command::new(if cfg!(windows) { "python" } else { "python3" })
+            .current_dir(path)
+            .args(["-c", prepare])
+            .status()
+            .unwrap()
+            .success()
+    );
+    git(&["add", "."]);
+    std::fs::write(path.join("link.txt"), "https://example.org/docs").unwrap();
+    let check = |args: &[&str], code| {
+        let mut cmd = vec!["proof", "audit", "--allow-host", "example.org"];
+        cmd.extend_from_slice(args);
+        invoke(path, &cmd, code)
+    };
+    let report = check(&[], 1);
+    let encoded = report.to_string();
+    assert!(!encoded.contains("confidential"));
+    assert!(encoded.contains("machine_path"), "{report}");
+    assert!(encoded.contains("visual_review"));
+    assert!(encoded.contains("credential"));
+    assert_eq!(report["findings"].as_array().unwrap().len(), 3);
+    let sha = report["findings"][1]["sha256"].as_str().unwrap();
+    git(&["rm", "--cached", "-q", "bundle.zip"]);
+    git(&["add", "link.txt"]);
+    assert_eq!(check(&["--reviewed", sha], 0)["files"], 2);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .open(path.join("capture.png"))
+        .unwrap()
+        .set_len(80)
+        .unwrap();
+    git(&["add", "capture.png"]);
+    check(&["--reviewed", sha], 1);
+}
+
+#[test]
 fn structured_corpus_is_portable() {
     let root = tempfile::tempdir().unwrap();
     let p = root.path();
