@@ -143,6 +143,45 @@ fn owner_signature_binds_both_replays() {
 }
 
 #[test]
+fn changing_outputs_do_not_prevent_other_diagnostics() {
+    let root = fixture();
+    let p = root.path();
+    let args = [
+        "proof",
+        "stability",
+        "--profile",
+        "original",
+        "--trials",
+        "3",
+    ];
+    assert_eq!(run(p, &args, 0)["status"], "stable");
+    fs::write(
+        p.join("before.py"),
+        "import os,pathlib\npathlib.Path('result').write_bytes(os.urandom(20))\n",
+    )
+    .unwrap();
+    let c = fs::read_to_string(p.join("scenarios/unicode.toml")).unwrap();
+    fs::write(
+        p.join("scenarios/more.toml"),
+        c.replace("unicode", "second"),
+    )
+    .unwrap();
+    let out = run(p, &args, 1);
+    assert_eq!(out["unstable_cases"], 2);
+    for row in out["cases"].as_array().unwrap() {
+        assert_eq!(row["changed_fields"], json!([[1, "filesystem/result"]]));
+        assert_eq!(row["attempts"].as_array().unwrap().len(), 3);
+    }
+    let failure = run(p, &["record", "--id", "unsafe"], 2);
+    assert!(
+        failure["reason"]
+            .as_str()
+            .unwrap()
+            .contains("unstable original")
+    );
+}
+
+#[test]
 fn independent_answers_do_not_override_parity() {
     let root = fixture();
     let p = root.path();
