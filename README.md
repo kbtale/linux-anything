@@ -85,6 +85,8 @@ The digits show the text column of the hex dump. The exit codes belong to `linux
 
 [ScreenToGif for Linux](https://github.com/kbtale/screentogif-linux) tests a desktop workflow. All ten GIF encoder cases matched. The full editor gate failed on 685 timeline pixels. The [preservation guide](docs/preservation.md) shows how to inventory the interface, record interactions and investigate a difference.
 
+[LinuxPad++](https://github.com/kbtale/linuxpad-plus-plus) ports Notepad++ to GTK 3. All 39 recorded editing and input workflows matched, but the desktop gate failed. A plugin mismatch prompted [an independent check](https://github.com/kbtale/linuxpad-plus-plus#when-matching-windows-would-lose-information). LinuxPad++ recovered the original XML from all 22 SAML requests. The Windows plugin recovered it from 11.
+
 ## How it works
 
 ![On Windows, assess, record and export a baseline. Transfer it to Linux, import it, port and build the application, then replay, diff and gate. Fix mismatches and repeat until the tested scenarios pass.](assets/workflow.svg)
